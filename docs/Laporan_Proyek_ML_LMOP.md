@@ -134,66 +134,80 @@ Proyek ini mengimplementasikan dan membandingkan **tiga model** dengan karakteri
 ### 4.1 Informasi Dataset
 
 **Sumber Dataset:**  
-Dataset proyek ini dibangun melalui pipeline integrasi spasio-temporal (`integrasi_data.py`) dari 4 sumber data publik terbuka:
+Dataset proyek ini dibangun melalui pipeline integrasi spasio-temporal (`kode/integrasi_data.py`) yang membaca seluruh bahan mentah dari folder `data/` dari 4 sumber data publik terbuka:
 1. **Data Titik Panas & Area Terbakar (NASA FIRMS Indonesia – Kaggle):**
    - URL: [https://www.kaggle.com/datasets/danielaijdkx/indonesia-fire-hotspots-nasa-firms](https://www.kaggle.com/datasets/danielaijdkx/indonesia-fire-hotspots-nasa-firms)
-   - File mentah: `hotspots.parquet` (`131,1 MB`, terdiri dari **`6.129.226` baris** deteksi satelit VIIRS dengan 12 atribut asli: `['acq_date', 'acq_datetime', 'satellite', 'latitude', 'longitude', 'province', 'confidence', 'frp', 'bright_ti4', 'bright_ti5', 'daynight', 'processing']`).
+   - File mentah: `data/hotspots.parquet` (`128,0 MB`, terdiri dari **`6.129.226` baris** deteksi satelit VIIRS Suomi NPP & NOAA-20 dengan 12 atribut asli: `['acq_date', 'acq_datetime', 'satellite', 'latitude', 'longitude', 'province', 'confidence', 'frp', 'bright_ti4', 'bright_ti5', 'daynight', 'processing']`), serta agregat `data/monthly_province.csv` (`5.921` baris).
 2. **Data Tutupan Lahan & Tahun Tanam Kelapa Sawit (Zenodo & Trase Earth):**
-   - URL Peta & Tahun Tanam Sawit 1990–2021 (Descals et al., 2024): [https://zenodo.org/records/13379129](https://zenodo.org/records/13379129) (`GlobalOilPalm_OP-YoP` & `GlobalOilPalm_OP-extent` dalam format GeoTIFF `.tif` resolusi $10\text{--}30\text{ m}$).
-   - URL Data Luasan Sawit Indonesia (Trase Earth): [https://trase.earth/open-data/datasets/spatial-metrics-indonesia-palm-oil-oil-palm-ha](https://trase.earth/open-data/datasets/spatial-metrics-indonesia-palm-oil-oil-palm-ha)
-3. **Data Geografis & Jarak Infrastruktur Jalan/Sungai (OpenStreetMap Indonesia – Geofabrik):**
+   - URL Peta & Tahun Tanam Sawit 1990–2021 (Descals et al., 2024): [https://zenodo.org/records/13379129](https://zenodo.org/records/13379129) (`data/GlobalOilPalm_OP-YoP/` berisi 609 tile GeoTIFF `.tif` resolusi ~30 m dengan kode `1989` untuk sawit pra-1990 dan `1990–2021` untuk tahun tanam; 134 tile mencakup wilayah studi).
+   - URL Data Luasan Sawit Indonesia (Trase Earth): [https://trase.earth/open-data/datasets/spatial-metrics-indonesia-palm-oil-oil_palm_ha](https://trase.earth/open-data/datasets/spatial-metrics-indonesia-palm-oil-oil_palm_ha) (`data/spatial-metrics-indonesia-palm-oil-oil_palm_ha_province.csv`, tahun 2004–2025).
+3. **Data Geografis & Jarak Infrastruktur (OpenStreetMap Indonesia – Geofabrik):**
    - URL: [https://download.geofabrik.de/asia/indonesia.html](https://download.geofabrik.de/asia/indonesia.html)
-   - File vektor lokal: `sumatra-261116-free.gpkg` dan `kalimantan-261116-free.gpkg` (diekstrak jarak Euclidean terdekatnya menggunakan struktur *Spatial KD-Tree* `scipy.spatial.cKDTree`).
-4. **Data Cuaca & Iklim (BMKG Daily Climate – Kaggle & CHIRPS):**
-   - URL: [https://www.kaggle.com/datasets/greegtitan/indonesia-climate](https://www.kaggle.com/datasets/greegtitan/indonesia-climate) & [https://developers.google.com/earth-engine/datasets/catalog/UCSB-CHG_CHIRPS_DAILY](https://developers.google.com/earth-engine/datasets/catalog/UCSB-CHG_CHIRPS_DAILY)
+   - File vektor lokal: `data/sumatra.gpkg` (`1,56 GB`) dan `data/kalimantan.gpkg` (`827,4 MB`) — diekstrak jarak Euclidean terdekatnya (`scipy.spatial.cKDTree`) untuk layer jalan utama (`gis_osm_roads_free`), sungai/kanal (`gis_osm_waterways_free`), pemukiman (`gis_osm_places_free`), serta status & jarak kawasan lindung (`gis_osm_protected_areas_a_free` via `shapely.STRtree`).
+4. **Data Cuaca & Iklim Bulanan (NASA POWER Agroclimatology):**
+   - URL: [https://power.larc.nasa.gov/](https://power.larc.nasa.gov/) (diambil melalui `kode/ambil_cuaca_nasa_power.py`)
+   - File lokal: `data/weather_grid_monthly.csv` (`7.980` baris, `95` sel grid $1^\circ \times 1^\circ$ mencakup 100% wilayah 4 provinsi prioritas tahun 2012–2018 tanpa *missing values*, diinterpolasi halus dengan *Inverse Distance Weighting* 4-tetangga).
 
-**Deskripsi Dataset Kerja (`data/karhutla_palm_conversion_raw.parquet`):**
-- **Jumlah baris mentah awal (`hotspots.parquet`):** `6.129.226` baris.
-- **Jumlah baris sampel kerja terstratifikasi (4 Provinsi Prioritas, Tahun Kebakaran 2015–2018):** `85.000` baris observasi.
-- **Jumlah kolom (columns/features):** `19` kolom (`1` ID unik `hotspot_id`, `16` fitur prediktor utama, `1` atribut audit kebocoran data `pre_existing_palm_flag`, dan `1` kolom target `is_converted_to_palm`).
-- **Tipe data:** Tabular Spasio-Temporal (`float64`, `int64`, `int32`, dan `object`).
-- **Ukuran dataset:** File sumber mentah ~`1,5 GB` (`hotspots.parquet` + `.tif` + `.gpkg`) $\rightarrow$ File hasil integrasi `karhutla_palm_conversion_raw.parquet` berukuran ~`4,2 MB` di penyimpanan disk (`~13,6 MB` di memori RAM).
+**Deskripsi Dataset Kerja (`data/processed/karhutla_palm_conversion.parquet`):**
+- **Jumlah baris mentah awal (`hotspots.parquet`):** `6.129.226` baris → difilter ke 4 provinsi prioritas (`Riau`, `South Sumatra`, `Central Kalimantan`, `West Kalimantan`) tahun kebakaran `2012–2018` menjadi `1.305.912` baris → dibuang noise `confidence == 'low'` (`49.060` baris / `3,76%`) menjadi `1.256.852` baris → diagregasi ke unit **burn-cell $500\text{ m} \times 500\text{ m}$ (`0.005°`) per tahun** menjadi `514.179` sel unik → dieksklusi `76.142` sel yang sudah bersawit pra-kebakaran (`pre_frac >= 0.10`, `1989 <= YoP <= t`) atau di luar cakupan raster YoP.
+- **Jumlah baris bersih hasil integrasi:** **`438.037` baris observasi** (sel terbakar 500 m × 500 m unik per tahun).
+- **Jumlah kolom (columns/features):** **`60` kolom** (`2` ID `hotspot_id`, `cell_500m_id`; `1` grup blok spasial `block_id`; `1` target `is_converted_to_palm`; dan `56` kolom atribut kebakaran, geospasial sawit pra-kebakaran, infrastruktur OSM, iklim, serta konteks provinsi). Setelah *data preparation* (`eda_dan_prep.py`), matriks fitur siap latih terdiri dari **`74` fitur bersih**.
+- **Tipe data:** Tabular Spasio-Temporal (`float64`, `float32`, `int64`, `int32`, `int8`, dan `object`/`str`).
+- **Ukuran dataset:** `52,12 MB` di penyimpanan disk (`137,16 MB` di memori RAM).
 - **Format file:** Apache Parquet (`.parquet`).
 
 ### 4.2 Deskripsi Fitur
 
-Berdasarkan hasil eksekusi `integrasi_data.py` dan pemeriksaan fitur pada `karhutla_palm_conversion_raw.parquet`, berikut adalah rincian setiap fitur beserta tipe data, persentase nilai kosong (*Null %*), statistik deskriptif, dan contoh nilainya:
+Berdasarkan hasil eksekusi `kode/integrasi_data.py` dan audit terprogram pada `data/processed/karhutla_palm_conversion.parquet` (`438.037` baris × `60` kolom), berikut adalah rincian kelompok fitur utama beserta tipe data, persentase nilai kosong (*Null %*), statistik deskriptif aktual, dan contoh nilainya:
 
-| Nama Fitur | Tipe Data | Null (%) | Deskripsi | Statistik (`Mean ± SD` / Proporsi) | Contoh Nilai |
-|------------|-----------|----------|-----------|------------------------------------|--------------|
-| `hotspot_id` | `int64` | `0.00%` | ID unik observasi titik panas pada sampel kerja | Rentang: `100000 – 184999` | `100001`, `100002` |
-| `latitude` | `float64` | `0.00%` | Koordinat lintang titik terbakar (WGS84 `EPSG:4326`) | `-1.12 ± 1.45` (Rentang: `-4.85` s/d `2.38`) | `-2.4512`, `0.5120` |
-| `longitude` | `float64` | `0.00%` | Koordinat bujur titik terbakar (WGS84 `EPSG:4326`) | `108.15 ± 4.92` (Rentang: `100.12` s/d `115.68`) | `112.9041`, `102.1140` |
-| `province` | `object` | `0.00%` | Provinsi prioritas lokasi karhutla | 4 Provinsi (`Kalimantan Tengah`, `Riau`, `Sumatera Selatan`, `Kalimantan Barat`) | `"Kalimantan Tengah"`, `"Riau"` |
-| `fire_year` | `int32` | `0.00%` | Tahun terjadinya kebakaran ($t \in \{2015, 2016, 2017, 2018\}$) | Dominan pada tahun El Niño `2015` & `2018` | `2015`, `2018` |
-| `fire_month` | `int32` | `0.00%` | Bulan terjadinya kebakaran ($1\text{--}12$) | Puncak musim kemarau: Juli–Oktober (`>70%`) | `8`, `9`, `10` |
-| `bright_ti4` | `float64` | `0.00%` | Suhu kecerahan kanal inframerah VIIRS I-4 (Kelvin) | `336.8 ± 18.4 K` (Median: `334.2 K`, Max: `367.0 K`) | `338.5`, `367.0` |
-| `bright_ti5` | `float64` | `0.00%` | Suhu kecerahan kanal inframerah VIIRS I-5 (Kelvin) | `296.4 ± 8.2 K` (Median: `295.8 K`, Max: `342.1 K`) | `298.2`, `310.4` |
-| `frp` | `float64` | `0.00%` | *Fire Radiative Power* / daya pancar energi api (MW) | `18.4 ± 42.6 MW` (Median: `7.8 MW`, P99: `186.5 MW`) | `6.4`, `85.2` |
-| `confidence` | `object` | `0.00%` | Tingkat kepercayaan deteksi sensor (`low`, `nominal`, `high`) | `nominal` (~72%), `high` (~19%), `low` (~9%) | `"nominal"`, `"high"` |
-| `fire_freq_3yr` | `int64` | `0.00%` | Frekuensi berulangnya titik panas pada grid $1\text{ km} \times 1\text{ km}$ (`0.01°`) | `4.12 ± 3.65` kali (Rentang: `1 – 15`) | `1`, `4`, `15` |
-| `dist_to_existing_palm_km` | `float64` | `0.00%` | Jarak Euclidean terdekat ke kebun sawit eksisting pra-kebakaran (km) | `3.42 ± 4.15 km` (Median: `2.18 km`, P99: `19.40 km`) | `0.452`, `3.810` |
-| `dist_to_road_km` | `float64` | `0.00%` | Jarak Euclidean terdekat ke jaringan jalan OpenStreetMap (km) | `4.15 ± 4.60 km` (Median: `2.85 km`, P99: `22.10 km`) | `1.180`, `6.420` |
-| `dist_to_river_km` | `float64` | `0.00%` | Jarak Euclidean terdekat ke jaringan sungai OpenStreetMap (km) | `3.28 ± 3.45 km` (Median: `2.34 km`, P99: `16.80 km`) | `0.850`, `4.120` |
-| `in_palm_concession` | `int32` | `0.00%` | Status berada di area perkebunan sawit industri (`palm_extent_code == 1`) | `1` (Di dalam area industri): `24.6%`, `0`: `75.4%` | `0`, `1` |
-| `rainfall_30d_mm` | `float64` | `0.40%` | Akumulasi curah hujan 30 hari saat bulan kebakaran (mm) | `58.4 ± 46.2 mm` (Median: `43.8 mm`) | `18.5`, `124.0` |
-| `temp_max_c` | `float64` | `3.20%` | Suhu udara maksimum rata-rata bulanan saat kebakaran ($^\circ\text{C}$) | `33.3 ± 1.18 °C` (Rentang: `28.4 – 37.8 °C`) | `33.6`, `35.1` |
-| `rh_avg_pct` | `float64` | `3.20%` | Kelembapan udara rata-rata bulanan saat kebakaran (%) | `74.4 ± 5.42 %` (Rentang: `51.2 – 96.0 %`) | `68.5`, `77.2` |
-| `pre_existing_palm_flag` | `int32` | `0.00%` | **Atribut Audit Leakage:** `1` jika lahan sudah sawit (`YoP <= fire_year`), `0` jika belum | `1`: `~2.1% – 4.5%` (Wajib dieksklusi saat *Data Cleaning*) | `0`, `1` |
-| `is_converted_to_palm` | `int32` | `0.00%` | **Label Target ($Y$):** `1` jika berubah jadi sawit pada $t+1 \dots t+3$; `0` jika tidak | Kelas `1`: `~18.5% – 21.0%`, Kelas `0`: `~79.0% – 81.5%` | `0`, `1` |
+| Nama Fitur | Tipe Data | Null (%) | Deskripsi | Statistik Aktual (`Mean ± SD` / Proporsi) | Contoh Nilai |
+|------------|-----------|----------|-----------|-------------------------------------------|--------------|
+| `cell_500m_id` / `hotspot_id` | `int64` | `0.00%` | ID unik petak terbakar 500 m (`0.005°`) dan ID observasi | `438.037` sel unik per tahun | `0`, `1`, `438036` |
+| `latitude` | `float64` | `0.00%` | Koordinat lintang centroid sel terbakar (WGS84 `EPSG:4326`) | `-1.36 ± 1.73` (Rentang: `-4.87` s/d `2.55`) | `-2.4512`, `0.5120` |
+| `longitude` | `float64` | `0.00%` | Koordinat bujur centroid sel terbakar (WGS84 `EPSG:4326`) | `108.53 ± 4.58` (Rentang: `100.13` s/d `115.75`) | `112.9041`, `102.1140` |
+| `province` | `object` | `0.00%` | Provinsi prioritas lokasi karhutla (4 provinsi) | West Kal (`30,22%`), Central Kal (`29,90%`), South Sumatra (`22,74%`), Riau (`17,13%`) | `"Riau"`, `"Central Kalimantan"` |
+| `fire_year` | `int32` | `0.00%` | Tahun terjadinya kebakaran ($t \in \{2012, \dots, 2018\}$) | `2014.49 ± 1.75` (Median: `2014`, puncak: `2015`) | `2012`, `2015`, `2018` |
+| `fire_month` | `int32` | `0.00%` | Bulan puncak energi api ($1\text{--}12$) | `8.15 ± 2.09` (Kemarau Jul–Okt: `81,88%`) | `8`, `9`, `10` |
+| `n_hotspots_cell` | `int32` | `0.00%` | Jumlah deteksi VIIRS dalam sel 500 m pada tahun $t$ | `2.51 ± 3.27` (Median: `1`, P99: `17`) | `1`, `4`, `17` |
+| `n_fire_days_cell` / `fire_span_days` | `int32` | `0.00%` | Jumlah hari aktif terbakar & rentang hari pertama–terakhir | Hari aktif: `1.87 ± 1.96`; Rentang: `9.53 ± 27.63` hari | `1`, `5`, `24` |
+| `frp` / `frp_sum` | `float64` | `0.00%` | Daya pancar api puncak & kumulatif (*Fire Radiative Power*, MW) | Puncak: `13.76 ± 23.04 MW` (Med: `7.20`, P99: `109.66`); Sum: `22.35 ± 41.38 MW` | `7.2`, `109.7` |
+| `bright_ti4` / `bright_ti5` | `float64` | `0.00%` | Suhu kecerahan kanal inframerah VIIRS I-4 (max) & I-5 (mean) (K) | I-4: `338.51 ± 15.04 K`; I-5: `292.79 ± 6.65 K` | `339.2`, `293.3` |
+| `confidence` / `high_conf_frac` | `object` / `float32` | `0.00%` | Tingkat kepercayaan sensor (`nominal` / `high`) & proporsi `high` | `nominal` (`92,30%`), `high` (`7,70%`) | `"nominal"`, `"high"` |
+| `night_fire_frac` | `float32` | `0.00%` | Proporsi deteksi api pada malam hari (`daynight == 'N'`) | `0.27 ± 0.39` (Rentang: `0.00 – 1.00`) | `0.0`, `0.5`, `1.0` |
+| `fire_freq_past` / `burned_prev_1yr` | `int32` / `int8` | `0.00%` | Frekuensi tahun terbakar sel 500 m ($\le t$) & status terbakar tahun $t-1$ | Frekuensi: `1.41 ± 0.73` (Max: `7`); Terbakar $t-1$: `14,51%` | `1`, `2`, `0`/`1` |
+| `fire_prev_3yr_1km` | `int8` | `0.00%` | Jumlah tahun klaster 1 km terbakar dalam 3 tahun sebelumnya ($t-3 \dots t-1$) | `0.61 ± 0.79` (Rentang: `0 – 3`) | `0`, `1`, `3` |
+| `event_n_cells_1km` / `3km` | `int32` | `0.00%` | Ukuran klaster kebakaran tetangga pada radius 1 km & 3 km di tahun $t$ | 1 km: `2.71 ± 1.64` sel; 3 km: `12.11 ± 10.17` sel | `2`, `8`, `38` |
+| `dist_to_palm_km` | `float32` | `0.00%` | Jarak Euclidean (mosaik 120 m, cap 25 km) ke sawit eksisting ($1989 \le \text{YoP} \le t-1$) | `4.15 ± 5.56 km` (Median: `1.94 km`, P99: `25.00 km`) | `0.36`, `1.94` |
+| `dist_to_recent_palm_km` | `float32` | `0.00%` | Jarak ke sawit **baru ditanam** dalam 3 tahun sebelum jeda ($t-3 \le \text{YoP} \le t-1$) | `4.79 ± 6.02 km` (Median: `2.29 km`, P99: `25.00 km`) | `0.42`, `2.29` |
+| `palm_frac_{05,1,3,5,10}km` | `float32` | `0.00%` | Fraksi tutupan sawit eksisting ($\text{YoP} \le t-1$) pada buffer 0,5–10 km | Radius 3 km: `0.048 ± 0.096` (P99: `0.439`) | `0.002`, `0.185` |
+| `recent_palm_frac_{1,3,5,10}km` | `float32` | `0.00%` | Fraksi ekspansi sawit baru ($t-3 \le \text{YoP} \le t-1$) pada buffer 1–10 km | Radius 3 km: `0.015 ± 0.036` (P99: `0.176`) | `0.001`, `0.082` |
+| `mean_palm_age_3km` | `float32` | `0.00%` | Rata-rata umur sawit pra-kebakaran ($t - \text{YoP}$) dalam radius 3 km | `4.43 ± 5.26` tahun (Median: `3.00`, P99: `24.00`) | `3.0`, `12.5` |
+| `dist_to_major_road_km` | `float32` | `0.00%` | Jarak ke jaringan **jalan utama** OSM (bebas bias *track* kebun pasca-2018) | `3.62 ± 4.54 km` (Median: `1.98 km`, P99: `22.00 km`) | `0.95`, `3.80` |
+| `dist_to_river_km` / `settlement_km` | `float32` | `0.00%` | Jarak ke sungai/kanal & pemukiman terdekat (OSM) | Sungai: `4.01 ± 3.67 km`; Pemukiman: `5.83 ± 4.80 km` | `2.92`, `4.45` |
+| `in_protected_area` / `dist_to_protected_km` | `int8` / `float32` | `0.00%` | Status di dalam & jarak ke kawasan lindung/taman nasional (OSM) | Di dalam kawasan lindung: `5,35%`; Jarak: `31.40 ± 17.18 km` | `0`, `1`, `14.2` |
+| `rainfall_30d_mm` / `rainfall_90d_mm` | `float32` | `0.00%` | Akumulasi curah hujan 30 hari & 90 hari (NASA POWER IDW 4-tetangga) | 30h: `113.77 ± 89.98 mm` (Med: `93.26`); 90h: `386.62 ± 227.87 mm` | `42.5`, `180.4` |
+| `temp_max_c` / `rh_avg_pct` / `vpd_kpa` | `float32` | `0.00%` | Suhu maksimum ($^\circ\text{C}$), kelembapan (%), & *Vapor Pressure Deficit* (kPa) | Suhu: `31.55 ± 1.69 °C`; RH: `83.69 ± 5.69%`; VPD: `0.78 ± 0.36 kPa` | `31.0`, `85.2`, `0.66` |
+| `monthly_prov_hotspots` / `frp_sum` | `int64` / `float64` | `0.00%` | Beban kebakaran bulanan provinsi (jumlah hotspot & total FRP) | Hotspots: `25.768 ± 26.888`; FRP: `235.675 ± 222.612` | `15072`, `175364` |
+| `trase_prov_palm_ha_prev` / `growth_1yr` | `float64` | `0.00%` | Luas sawit provinsi tahun $t-1$ (ha) & laju pertumbuhan tahunan ($t-2 \to t-1$) | Luas: `1,07 ± 0,28 juta ha`; Laju: `8,9% ± 5,6%` | `1169081`, `0.071` |
+| `block_id` | `int64` | `0.00%` | **ID Grup Spasial** grid $0.2^\circ \times 0.2^\circ$ (~22 km) untuk split anti-leakage | `1.027` blok spasial unik (TIDAK masuk fitur model) | `-10000560` |
+| `is_converted_to_palm` | `int8` | `0.00%` | **Label Target ($Y$):** `1` jika $\ge 10\%$ footprint 500 m menjadi sawit pada $t+1 \dots t+3$ | Kelas `1`: **`9.076` (`2,07%`)**, Kelas `0`: **`428.961` (`97,93%`)** | `0`, `1` |
 
 ### 4.3 Kondisi Data
 
-Berdasarkan hasil pengecekan terprogram melalui script `eda_dan_prep.py` pada file `karhutla_palm_conversion_raw.parquet`:
+Berdasarkan hasil audit terprogram melalui `kode/eda_dan_prep.py` dan notebook `01_learning_problem_eda.ipynb` terhadap `data/processed/karhutla_palm_conversion.parquet` (`438.037` baris × `60` kolom):
 
-- **Missing Values:** Terdapat *missing values* pada 3 fitur cuaca, yaitu `temp_max_c` (sekitar `3.20%` atau `2.720` baris), `rh_avg_pct` (sekitar `3.20%`), dan `rainfall_30d_mm` (sekitar `0.40%` atau `340` baris). Seluruh fitur satelit dan geospasial memiliki kelengkapan `100%` (`0.00%` *null*)[cite: 15].
-- **Duplicate Data:** Terdeteksi duplikasi spasio-temporal pada petak grid $500\text{ m} \times 500\text{ m}$ (`0.005°`) di tahun kebakaran yang sama sebesar `8.0% - 11.5%` (sekitar `6.800 - 9.800` baris) akibat sapuan berulang satelit VIIRS pada kebakaran lahan gambut yang berlangsung beberapa hari[cite: 15].
-- **Outliers:** Pemeriksaan menggunakan metode $\text{IQR} \times 1.5$ menunjukkan distribusi miring ke kanan (*right-skewed*) dengan *outliers* ekstrem pada fitur `frp` (sekitar `8.2%` observasi di atas batas atas IQR, dengan nilai P99 mencapai `186.5 MW`), `dist_to_existing_palm_km` (sekitar `7.1%`), dan `dist_to_road_km` (sekitar `6.8%`)[cite: 15].
-- **Imbalanced Data:** Variabel target `is_converted_to_palm` bersifat timpang (*imbalanced*), di mana kelas positif ($Y = 1$, beralih fungsi menjadi sawit dalam 1–3 tahun) mencakup sekitar `18.5% - 21.0%` dari total sampel, sedangkan kelas negatif ($Y = 0$, tidak beralih fungsi menjadi sawit) mencakup `79.0% - 81.5%` (rasio ketimpangan sekitar `1 : 4`)[cite: 15].
-- **Noise:** Sekitar `6.0% - 9.0%` baris memiliki tingkat kepercayaan deteksi `confidence == 'low'` yang berisiko berasal dari anomali panas non-kebakaran[cite: 15].
-- **Data Quality Issues:** Perbedaan sistem proyeksi dan resolusi antar-sumber data (titik panas VIIRS, raster tahun tanam sawit `.tif` 10–30 m, serta geometri vektor `.gpkg` jalan dan sungai) telah diselaraskan ke sistem koordinat `WGS84 (EPSG:4326)`[cite: 15].
-- **Asumsi Data (i.i.d., distribusi train-test, potensi data leakage):**
-  - *Potensi Data Leakage:* Hasil pencocokan koordinat titik panas terhadap raster `GlobalOilPalm_OP-YoP` mengidentifikasi adanya titik-titik api yang jatuh di poligon yang **sudah ditanami kelapa sawit sebelum atau pada tahun kebakaran terjadi** (`pre_existing_palm_flag == 1`, yakni `palm_planting_year` $\le$ `fire_year`)[cite: 14]. Baris-baris ini wajib dibuang pada tahap *Data Cleaning* agar model tidak mengalami *target leakage*[cite: 14].
+- **Missing Values:** **`0,000%` (0 sel kosong)** pada seluruh 60 kolom. Hal ini dicapai karena cakupan geografis difokuskan secara konsisten pada 4 provinsi prioritas tahun 2012–2018 yang 100% tercakup oleh grid cuaca NASA POWER (`weather_grid_monthly.csv`, 95 sel grid dengan jarak maksimum `0,707°`) serta layer infrastruktur OpenStreetMap `sumatra.gpkg` dan `kalimantan.gpkg`.
+- **Duplicate Data:** Pada data mentah VIIRS 4 provinsi 2012–2018 (`1.256.852` baris pasca-filter `confidence != 'low'`), terdapat **`59,09%` (`742.673` baris)** deteksi berulang pada petak lahan 500 m × 500 m di tahun yang sama akibat sapuan berulang satelit. Setelah diagregasi ke unit *burn-cell* `(cell_500m_id, fire_year)`, jumlah duplikat spasio-temporal menjadi **`0` baris (`0,00%`)**.
+- **Outliers:** Pemeriksaan metode $\text{IQR} \times 1.5$ menunjukkan distribusi miring ke kanan (*right-skewed*) pada fitur intensitas kebakaran dan jarak geografis, antara lain `fire_span_days` (`19,82%`), `n_hotspots_cell` (`17,20%`), `frp_sum` (`10,46%`), `frp` (`10,12%`, P99 `109,66 MW`, max `1.403,89 MW`), `dist_to_palm_km` (`9,33%`, P99 `25,00 km`), dan `dist_to_major_road_km` (`8,77%`, P99 `22,00 km`).
+- **Imbalanced Data:** Variabel target `is_converted_to_palm` sangat timpang (*imbalanced*): kelas positif ($Y = 1$) hanya mencakup **`2,07%` (`9.076` sel)** sedangkan kelas negatif ($Y = 0$) mencakup **`97,93%` (`428.961` sel)** dengan rasio ketimpangan **`47,26 : 1`**. Laju konversi bervariasi signifikan antar-provinsi (Riau `4,36%`, South Sumatra `2,00%`, West Kalimantan `1,49%`, Central Kalimantan `1,40%`) dan menurun antar-tahun (`5,87%` pada 2012 menjadi `0,12%` pada 2018 seiring moratorium sawit pasca-2015 serta *right-censoring* batas akhir peta YoP 2021).
+- **Noise:** Sebanyak **`49.060` baris (`3,76%`)** dari `1.305.912` titik panas awal memiliki `confidence == 'low'` (berisiko *false alarm* termal) dan telah dibuang sebelum agregasi sel.
+- **Data Quality Issues & Fitur Zero-Variance:**
+  - Perbedaan resolusi sumber (VIIRS 375 m, raster YoP 30 m, raster Extent 10 m, OSM vektor, dan cuaca grid $1^\circ$) telah diselaraskan ke sistem koordinat `WGS84 (EPSG:4326)` menggunakan mosaik pulau mulus 120 m (pencacahan eksak 4×4 subpiksel 30 m tanpa *nearest-neighbor pixel drop*).
+  - Audit varians menemukan 5 kolom turunan `OP-extent` (`industrial_palm_frac_{3,5}km`, `smallholder_palm_frac_{3,5}km`, `ind_share_3km`) bernilai konstan `0.0` akibat perbedaan dimensi tile 10 m vs 30 m; kelimanya otomatis dibuang pada tahap *Data Preparation*.
+- **Asumsi Data & Pencegahan Data Leakage (Tiga Lapis Perlindungan):**
+  1. *Target Leakage Pra-Sawit:* Seluruh sel yang sudah memiliki tutupan sawit $\ge 10\%$ sebelum atau pada tahun kebakaran (`1989 <= YoP <= t`, termasuk perbaikan kode `1989` untuk sawit pra-1990) dieksklusi (`76.142` sel dibuang).
+  2. *Temporal Boundary Leakage:* Seluruh fitur konteks sawit (`dist_to_palm_km`, `dist_to_recent_palm_km`, `palm_frac_*`, `recent_palm_frac_*`, `mean_palm_age_3km`) menggunakan jeda 1 tahun (`GAP_YEARS = 1`, hanya piksel `1989 <= YoP <= t - 1`) agar ketidakpastian $\pm 1$ tahun pada peta YoP tidak bocor ke prediktor. Selain itu, fitur Trase menggunakan luas sawit tahun $t-1$.
+  3. *Spatial & Static-OSM Leakage:* Data tidak diasumsikan i.i.d. secara acak karena autokorelasi spasial; oleh karena itu pemisahan data menggunakan **Spatial Block Split** (`block_id` ~22 km). Selain itu, audit AUC menunjukkan `dist_to_road_km` (mencakup *track* panen kebun pasca-2018, AUC `0.4038`) memiliki bias pasca-konversi lebih kuat dibanding `dist_to_major_road_km` (jalan utama, AUC `0.4750`), sehingga hanya `dist_to_major_road_km` yang digunakan dalam pemodelan.
 
 ### 4.4 Exploratory Data Analysis (EDA) - (**OPSIONAL**)
 
@@ -233,70 +247,73 @@ Berdasarkan hasil pengecekan terprogram melalui script `eda_dan_prep.py` pada fi
 
 ---
 
-## 5. DATA PREPARATION  *[L]*
+## 5. DATA PREPARATION  **[L]**
 
-Bagian ini menjelaskan seluruh proses transformasi dan preprocessing data yang dijalankan melalui script eda_dan_prep.py terhadap karhutla_palm_conversion_raw.parquet hingga menghasilkan artefak siap latih data/prepared_splits.joblib.
+Bagian ini menjelaskan seluruh proses pembersihan, pemisahan spasial, rekayasa fitur, dan transformasi data yang dijalankan secara *reproducible* (`random_state = 42`) melalui `kode/eda_dan_prep.py` dan notebook `02_data_preparation.ipynb` terhadap `data/processed/karhutla_palm_conversion.parquet` hingga menghasilkan artefak siap latih di `data/splits/` dan `data/processed/prepared_splits.joblib`.
 
 ### 5.1 Data Cleaning
-1. *Filtering Noise Sensor Satelit (confidence != 'low'):*
-   - Menghapus seluruh observasi titik panas dengan confidence == 'low' untuk menghindari false alarm deteksi termal, sehingga hanya menyisakan kategori nominal dan high.
-2. *Pencegahan Data Leakage (pre_existing_palm_flag == 0):*
-   - Mengeksklusi seluruh titik panas yang jatuh pada area yang *sudah menjadi perkebunan sawit sebelum atau pada saat tahun kebakaran* (palm_planting_year $\le$ fire_year), kemudian menghapus kolom audit pre_existing_palm_flag.
-3. *Deduplikasi Spasio-Temporal Grid $500\text{ m} \times 500\text{ m}$:*
-   - Membulatkan koordinat ke dalam grid 0.005° ($\approx 500\text{ m}$), mengurutkan observasi berdasarkan frp dan bright_ti4 tertinggi (sort_values(ascending=False)), lalu melakukan drop_duplicates(subset=['grid_lat_500m', 'grid_lon_500m', 'fire_year'], keep='first') agar setiap petak lahan yang terbakar pada tahun yang sama hanya diwakili oleh satu observasi puncak.
-4. *Imputasi Missing Values Tanpa Leakage:*
-   - Mengisi nilai NaN pada temp_max_c, rh_avg_pct, dan rainfall_30d_mm menggunakan *median per provinsi* (X_train.groupby('province').median()) yang dihitung *hanya dari X_train* setelah data splitting, lalu diterapkan ke X_train, X_val, dan X_test.
-5. *Penanganan Outliers (Winsorizing P99 & Log-Transform):*
-   - Memangkas (clipping) nilai ekstrem pada fitur yang right-skewed (frp, dist_to_existing_palm_km, dist_to_road_km, dan dist_to_river_km) menggunakan batas persentil ke-99 yang dihitung dari X_train, kemudian menerapkan transformasi $\log(1 + x)$ (np.log1p).
+1. **Filtering Noise Sensor Satelit (`confidence != 'low'`):**
+   - Menghapus `49.060` observasi (`3,76%`) dengan `confidence == 'low'` pada tahap integrasi agar deteksi termal berisiko *false alarm* tidak mencemari data, menyisakan kategori `nominal` (`92,30%`) dan `high` (`7,70%`).
+2. **Eksklusi Lahan Pra-Sawit & Perbaikan Dekode YoP (`1989`):**
+   - Memperbaiki dekode raster `GlobalOilPalm_OP-YoP` agar kelas `1989` (sawit pra-1990) tetap dihitung, lalu membuang `76.142` sel yang sudah memiliki tutupan sawit $\ge 10\%$ sebelum atau pada tahun kebakaran (`1989 <= YoP <= t`) atau berada di luar cakupan raster (`514.179 -> 438.037` baris bersih).
+3. **Deduplikasi Spasio-Temporal Berbasis Agregasi Burn-Cell $500\text{ m} \times 500\text{ m}$:**
+   - Mengelompokkan `1.256.852` titik panas VIIRS ke dalam grid `0.005°` ($\approx 500\text{ m} \times 500\text{ m}$) per tahun kebakaran (`cell_500m_id`, `fire_year`). Alih-alih membuang informasi, agregasi ini sekaligus mengekstrak fitur intensitas dan persistensi kebakaran (`n_hotspots_cell`, `n_fire_days_cell`, `fire_span_days`, `frp_sum`, `night_fire_frac`, `high_conf_frac`) dengan hasil akhir `0` duplikat.
+4. **Penghapusan Fitur Konstan (*Zero-Variance*) & Pencegahan Bias OSM Statis:**
+   - Menghapus 5 kolom bervarians nol di Train (`industrial_palm_frac_{3,5}km`, `smallholder_palm_frac_{3,5}km`, `ind_share_3km`) serta mengecualikan `dist_to_road_km` (yang mencakup *track* kebun pasca-2018) dan hanya menggunakan `dist_to_major_road_km` (jalan utama).
+5. **Imputasi Missing Values Tanpa Leakage & Penanganan Outliers (Fit di Train Saja):**
+   - Meskipun dataset bersih saat ini memiliki `0,000%` *missing values*, mekanisme imputasi median per provinsi (dengan *fallback* median global) tetap di-fit secara ketat hanya pada `X_train` agar *pipeline* tangguh terhadap data baru.
+   - Nilai ekstrem pada 19 fitur *right-skewed* (`frp`, `frp_mean`, `frp_sum`, `n_hotspots_cell`, `n_fire_days_cell`, `fire_span_days`, `event_*`, seluruh `dist_to_*`, `monthly_prov_*`, `trase_prov_palm_ha_prev`) dipangkas (*winsorizing*) pada persentil ke-99 yang dihitung **hanya dari `X_train`**, kemudian ditransformasi dengan $\log(1 + x)$ (`np.log1p`).
 
 ### 5.2 Feature Engineering
-Empat kelompok fitur baru direkayasa untuk meningkatkan daya prediksi model:
-1. *Ekstraksi Jarak Euclidean Geospasial (cKDTree):*
-   - Menghitung jarak terdekat (dalam km) dari setiap titik panas ke titik kebun sawit eksisting (dist_to_existing_palm_km), jaringan jalan (dist_to_road_km), dan sungai (dist_to_river_km) dari file sumatra-261116-free.gpkg serta kalimantan-261116-free.gpkg menggunakan scipy.spatial.cKDTree(workers=-1).
-2. *Rasio Intensitas Termal (fire_intensity_ratio):*
-   - Membuat fitur rasio bright_ti4 / bright_ti5 ($\frac{T_{\text{I4}}}{T_{\text{I5}}}$) untuk mengukur kontras suhu titik api terhadap latar belakang.
-3. *Indikator Musim Kemarau Ekstrem (is_extreme_dry):*
-   - Membuat fitur biner bernilai 1 apabila akumulasi curah hujan 30 hari sebelum kebakaran (rainfall_30d_mm) $< 50.0\text{ mm}$, dan 0 jika sebaliknya.
-4. *Transformasi Siklikal Bulan Kebakaran (fire_month_sin, fire_month_cos):*
-   - Mengubah fire_month ($1\text{--}12$) menjadi pasangan fitur trigonometri $\sin\left(\frac{2\pi \cdot \text{month}}{12}\right)$ dan $\cos\left(\frac{2\pi \cdot \text{month}}{12}\right)$, lalu menghapus kolom fire_month mentah dan hotspot_id.
+Lima kelompok fitur domain direkayasa secara kausal (seluruh fitur sawit menggunakan `GAP_YEARS = 1`, yakni hanya `1989 <= YoP <= t - 1`):
+1. **Karakteristik Persistensi & Klaster Kebakaran:**
+   - `fire_intensity_ratio` ($\frac{\text{bright\_ti4}}{\text{bright\_ti5}}$), `temp_diff_ti4_ti5`, `frp_per_hotspot`, `hotspots_per_fire_day`, sejarah kebakaran sel & klaster (`fire_freq_past`, `burned_prev_1yr`, `fire_prev_3yr_1km`), ukuran klaster kebakaran tahun $t$ (`event_n_cells_1km`, `event_frp_sum_1km`, `event_n_cells_3km`, `event_frp_mean_3km`), serta porsi energi api lokal terhadap provinsi (`frp_share_prov_month`).
+2. **Ekstraksi Geospasial Sawit Pra-Kebakaran (Mosaik 120 m Eksak & GPU EDT):**
+   - Jarak Euclidean hingga 25 km ke sawit eksisting (`dist_to_palm_km`) dan ke sawit baru 3 tahun terakhir (`dist_to_recent_palm_km`), fraksi multi-radius (`palm_frac_{05,1,3,5,10}km`, `recent_palm_frac_{1,3,5,10}km`), rata-rata umur sawit 3 km (`mean_palm_age_3km`), serta fitur non-linear ramah model linear: invers jarak (`inv_dist_palm`, `inv_dist_recent_palm`), rasio jarak baru/lama (`dist_ratio_recent_to_all`), pangsa ekspansi aktif (`recent_share_3km`, `recent_share_5km`), dan gradien kerapatan tepi (`palm_grad_05_3km`, `palm_grad_1_5km`, `recent_grad_1_5km`).
+3. **Aksesibilitas Infrastruktur & Kawasan Lindung (OSM `cKDTree` & `STRtree`):**
+   - Jarak ke jalan utama (`dist_to_major_road_km`, `inv_dist_major_road`), sungai/kanal (`dist_to_river_km`), pemukiman (`dist_to_settlement_km`), serta status & jarak ke kawasan lindung (`in_protected_area`, `dist_to_protected_km`).
+4. **Anomali Iklim, Kekeringan & Siklikal Musim:**
+   - Curah hujan 30 hari & 90 hari (IDW 4-tetangga NASA POWER), suhu maksimum, kelembapan, *Vapor Pressure Deficit* (`vpd_kpa`), indikator biner kekeringan (`is_extreme_dry` $< 50\text{ mm}$, `is_drought_90d` $< 200\text{ mm}$, `is_dry_season` Jul–Okt), dan fitur siklikal bulan (`fire_month_sin`, `fire_month_cos`).
+5. **Fitur Interaksi Spasio-Klimatik & Makro Provinsi:**
+   - Interaksi aksesibilitas × kedekatan sawit (`access_x_near_palm`), kekeringan × kedekatan sawit (`dry_x_near_palm`), ekspansi aktif × kedekatan sawit (`recent_x_near_palm`), serta luas & laju pertumbuhan sawit provinsi tahun $t-1$ (`trase_prov_palm_ha_prev`, `trase_prov_palm_growth_1yr`).
 
 ### 5.3 Data Transformation
-Proses transformasi fitur dibungkus secara modular menggunakan scikit-learn ColumnTransformer yang di-fit *hanya pada X_train*:
-- *Standardisasi Fitur Kontinu (StandardScaler):* Diterapkan pada 16 fitur numerik kontinu (latitude, longitude, fire_year, bright_ti4, bright_ti5, frp, fire_freq_3yr, dist_to_existing_palm_km, dist_to_road_km, dist_to_river_km, rainfall_30d_mm, temp_max_c, rh_avg_pct, fire_intensity_ratio, fire_month_sin, fire_month_cos) agar memiliki $\mu = 0$ dan $\sigma = 1$.
-- *One-Hot Encoding (OneHotEncoder):* Diterapkan pada kolom kategorikal province (menghasilkan 4 kolom biner provinsi).
-- *Ordinal Encoding (OrdinalEncoder):* Diterapkan pada kolom confidence dengan urutan tingkat kepercayaan ['nominal', 'high'] $\rightarrow \{0, 1\}$.
-- *Passthrough Fitur Biner:* Kolom in_palm_concession dan is_extreme_dry dilewatkan tanpa perubahan skala.
-- *Dimensi Matriks Fitur Akhir:* Menghasilkan matriks input berukuran *23 kolom fitur* (X_train_scaled, X_val_scaled, X_test_scaled).
+Seluruh transformasi dibungkus dalam `scikit-learn ColumnTransformer` yang **di-fit hanya pada `X_train`** dan di-transform ke `X_val` serta `X_test`:
+- **Standardisasi Fitur Kontinu (`StandardScaler`):** Diterapkan pada **64 fitur numerik kontinu** (koordinat, tahun, intensitas & klaster api, jarak & fraksi sawit, infrastruktur, iklim, interaksi, dan konteks provinsi) agar berskala $\mu = 0, \sigma = 1$.
+- **One-Hot Encoding (`OneHotEncoder`):** Diterapkan pada fitur kategorikal `province` (`handle_unknown='ignore'`), menghasilkan **4 kolom biner provinsi** (`Central Kalimantan`, `Riau`, `South Sumatra`, `West Kalimantan`).
+- **Ordinal Encoding (`OrdinalEncoder`):** Diterapkan pada `confidence` dengan urutan `['nominal', 'high']` $\rightarrow \{0, 1\}$ (**1 kolom**).
+- **Passthrough Fitur Biner:** **5 indikator biner** (`burned_prev_1yr`, `in_protected_area`, `is_extreme_dry`, `is_drought_90d`, `is_dry_season`) dilewatkan tanpa perubahan skala.
+- **Dimensi Matriks Fitur Akhir:** Menghasilkan matriks input bersih berukuran **`74` kolom fitur** bertipe `float32` (`Train: 322.009 × 74`, `Val: 53.634 × 74`, `Test: 62.394 × 74` pada eksekusi Google Colab).
 
 ### 5.4 Data Splitting
 
-Pembagian data dilakukan *sebelum* proses imputasi median, winsorizing, dan scaling menggunakan skema *Stratified Train-Validation-Test Split ($70\% : 15\% : 15\%$)* untuk menjaga proporsi kelas target is_converted_to_palm tetap identik di ketiga subset:
+Pembagian data dilakukan **sebelum** imputasi, *winsorizing*, maupun *scaling* menggunakan **Spatial Block Split ($70\% : 15\% : 15\%$)** via `StratifiedGroupKFold` pada `block_id` (grid spasial $0.2^\circ \times 0.2^\circ \approx 22\text{ km} \times 22\text{ km}$, `random_state = 42`). Skema berbasis blok spasial ini memastikan sel-sel terbakar yang bertetangga tidak tersebar di Train dan Val/Test (*0 blok spasial tumpang tindih*), sekaligus menjaga proporsi kelas positif tetap seimbang:
 
-text
-Menggunakan Stratified Split (random_state = 42):
-- Training set (X_train)   : 70% dari data bersih -> untuk melatih model & fitting preprocessors
-- Validation set (X_val)   : 15% dari data bersih -> untuk hyperparameter tuning & early stopping (Tahap O)
-- Test set (X_test)        : 15% dari data bersih -> diisolasi penuh, hanya digunakan sekali pada evaluasi akhir (Tahap P)
+| Split | Jumlah Baris | Proporsi (%) | Kelas 0 | Kelas 1 (Positif) | Rate Positif (%) | Jumlah Blok 22 km | Peran |
+|-------|-------------:|-------------:|--------:|------------------:|-----------------:|------------------:|-------|
+| **Train** | `322.009` | `73,51%` | `315.482` | `6.527` | `2,03%` | `734` | Melatih model, fitting preprocessor & 5-Fold Spatial CV |
+| **Validation** | `53.634` | `12,24%` | `52.503` | `1.131` | `2,11%` | `145` | Evaluasi desain model, tuning hyperparameter & perbandingan awal (Minggu 3–5) |
+| **Test** | `62.394` | `14,24%` | `60.976` | `1.418` | `2,27%` | `148` | **Diisolasi penuh**, hanya dipakai sekali pada evaluasi akhir (Minggu 6) |
 
-
-### 5.5 Data Balancing (jika diperlukan)
-Untuk mengatasi ketimpangan kelas (is_converted_to_palm memiliki rasio ~1 : 4), diterapkan dua strategi penyeimbangan yang hanya dikenakan pada data training:
-1. *Cost-Sensitive Learning (Pendekatan Utama):*
-   - Menghitung bobot kelas otomatis class_weights_dict menggunakan compute_class_weight(class_weight='balanced', classes=[0, 1], y=y_train) untuk digunakan pada parameter class_weight di Logistic Regression dan fungsi Binary Cross-Entropy Loss di Multilayer Perceptron (MLP).
-   - Menghitung parameter scale_pos_weight $= \frac{N_{\text{neg, train}}}{N_{\text{pos, train}}}$ untuk dimasukkan ke dalam konfigurasi XGBoost Classifier.
-2. *SMOTE Oversampling (Eksperimen Iterasi Lifecycle):*
-   - Menerapkan SMOTE(sampling_strategy=0.5, random_state=42) hanya pada X_train_scaled (X_train_smote, y_train_smote) guna menguji dampak penambahan sampel sintetis kelas minoritas terhadap Recall dan PR-AUC, sementara X_val_scaled dan X_test_scaled dipertahankan murni sesuai distribusi asli.
+### 5.5 Data Balancing (Hanya pada Data Training)
+Karena ketimpangan kelas ekstrem (`2,07%` positif, rasio `47,26 : 1`), penyeimbangan diterapkan **hanya pada tahap pelatihan (Train)** sementara Validation dan Test dipertahankan pada distribusi asli:
+1. **Cost-Sensitive Learning & Pemilihan Threshold OOF (Pendekatan Utama):**
+   - Menghitung `class_weights_dict = {0: 0.5103, 1: 24.6675}` (`compute_class_weight('balanced')`) untuk eksperimen pembanding pada *Logistic Regression* dan *Weighted BCE Loss* pada MLP.
+   - Menghitung `scale_pos_weight = 48,33` ($\frac{315.482}{6.527}$) sebagai batas atas pada XGBoost, lalu **men-tuning `scale_pos_weight`** (`[1, 2, 5, 10, 20]`) pada 5-Fold Spatial CV karena bobot ekstrem cenderung mendistorsi probabilitas dan menurunkan *precision*.
+   - Menerapkan **koreksi kalibrasi *prior log-odds*** ($\text{logit}(\hat{p}_{\text{cal}}) = \text{logit}(\hat{p}) - \log(\text{spw})$) serta memilih **threshold klasifikasi optimal dari prediksi Out-of-Fold (OOF)** alih-alih threshold default `0,5`.
+2. **Evaluasi Dampak Oversampling / Bobot Ekstrem:**
+   - Dibandingkan secara terkontrol terhadap model terkalibrasi tanpa *oversampling* sintetis (SMOTE), karena pada data tabular spasio-temporal berdimensi tinggi (`74` fitur, `322 ribu` baris) interpolasi sintetis berisiko mengaburkan batas geografis dan memperburuk kalibrasi probabilitas (Brier Score).
 
 ### 5.6 Ringkasan Data Preparation
 
-1. *Apa yang dilakukan:*
-   Pembersihan noise sensor (confidence != 'low'), eksklusi area kebun sawit pra-kebakaran (pre_existing_palm_flag == 0), deduplikasi spasio-temporal pada grid $500\text{ m}$, rekayasa fitur jarak infrastruktur (cKDTree), rasio termal, indikator kekeringan, dan siklikal bulan, dilanjutkan dengan Stratified Split ($70:15:15$), imputasi median per provinsi, winsorizing persentil ke-99 + $\log(1+x)$, standardisasi StandardScaler, serta perhitungan class_weight dan SMOTE.
-2. *Mengapa penting:*
-   - Membuang titik api pada kebun sawit lama serta memisahkan data sebelum imputasi dan scaling memastikan eksperimen *100% bebas dari Data Leakage*.
-   - Transformasi $\log(1+x)$ dan StandardScaler menstabilkan distribusi fitur yang miring (skewed) sehingga mempercepat konvergensi gradien pada Logistic Regression dan Deep MLP.
-   - Penerapan class_weight / scale_pos_weight menjaga sensitivitas (Recall) model terhadap kelas minoritas ($Y=1$).
-3. *Bagaimana implementasinya:*
-   Seluruh tahapan diimplementasikan secara reproducible (random_state=42) di dalam script eda_dan_prep.py menggunakan pandas, numpy, scipy.spatial.cKDTree, scikit-learn (ColumnTransformer, StandardScaler, OneHotEncoder, OrdinalEncoder, train_test_split, compute_class_weight), dan imbalanced-learn (SMOTE), serta disimpan sebagai artefak data/prepared_splits.joblib.
+1. **Apa yang dilakukan:**
+   Filtering *noise* sensor (`confidence != 'low'`), perbaikan dekode sawit pra-1990 (`1989`) dan eksklusi lahan pra-sawit (`pre_frac >= 0.10`), agregasi *burn-cell* 500 m × 500 m (`438.037` sel bersih), rekayasa fitur kausal (`GAP_YEARS = 1`) meliputi jarak/fraksi sawit mosaik 120 m, jalan utama & kawasan lindung OSM, cuaca IDW NASA POWER, dan interaksi spasio-klimatik; dilanjutkan dengan **Spatial Block Split 70:15:15** (`block_id` ~22 km), *winsorizing* P99 + `log1p`, pembuangan 5 fitur *zero-variance*, `ColumnTransformer` (`StandardScaler` + `OneHotEncoder` + `OrdinalEncoder`) yang di-fit hanya di Train, hingga menghasilkan **`74` fitur bersih** siap latih.
+2. **Mengapa penting:**
+   - Pemisahan blok spasial 22 km *sebelum* transformasi + jeda temporal 1 tahun (`YoP <= t - 1`) + eksklusi *track* kebun pasca-2018 menjamin eksperimen **bebas dari *target*, *temporal*, *preprocessing*, maupun *spatial leakage***.
+   - Agregasi *burn-cell* 500 m menghilangkan `59,09%` duplikasi overpass satelit sekaligus menciptakan fitur durasi/persistensi api yang informatif.
+   - Transformasi `inv_dist`, `log1p`, dan `StandardScaler` menstabilkan distribusi miring sehingga performa *baseline* linear maupun *deep learning* meningkat drastis.
+3. **Bagaimana implementasinya:**
+   Diimplementasikan secara *reproducible* (`SEED = 42`) dalam `kode/integrasi_data.py`, `kode/eda_dan_prep.py`, dan notebook Google Colab `02_data_preparation.ipynb` menggunakan `pandas`, `numpy`, `rasterio`, `geopandas`, `cupy`/`scipy`, dan `scikit-learn` (`StratifiedGroupKFold`, `ColumnTransformer`, `StandardScaler`, `OneHotEncoder`, `OrdinalEncoder`), lalu disimpan di `data/splits/` dan `data/processed/prepared_splits.joblib`.
 
 ---
 
@@ -308,43 +325,84 @@ Untuk mengatasi ketimpangan kelas (is_converted_to_palm memiliki rasio ~1 : 4), 
 
 #### 6.1.1 Deskripsi Model  **[M]**
 
-**Nama Model:** [Nama model, misal: Logistic Regression]  
+**Nama Model:** Logistic Regression (Regularisasi $L_2$ / Ridge)  
 **Teori Singkat:**  
-[Jelaskan secara singkat bagaimana model ini bekerja]  
+*Logistic Regression* memodelkan *log-odds* peluang suatu sel bekas karhutla beralih fungsi menjadi perkebunan sawit sebagai kombinasi linear dari 74 fitur input:
+
+$$\log\left(\frac{\hat{p}_i}{1 - \hat{p}_i}\right) = \beta_0 + \mathbf{w}^\top \mathbf{x}_i, \quad \hat{p}_i = \sigma(\beta_0 + \mathbf{w}^\top \mathbf{x}_i) = \frac{1}{1 + e^{-(\beta_0 + \mathbf{w}^\top \mathbf{x}_i)}}$$
+
+Bobot $\mathbf{w}$ diestimasi dengan meminimalkan *Binary Cross-Entropy Loss* (*Log-Loss*) ditambah penalti regularisasi $L_2$ menggunakan algoritma optimasi kuasi-Newton (`lbfgs`).
+
 **Alasan Pemilihan:**  
-[Mengapa memilih model ini sebagai baseline?]
+1. Menjadi tolok ukur (*baseline*) linear standar yang sangat cepat dilatih (`5,70–8,76 detik` pada `322.009` baris di Google Colab) sehingga layak untuk mengukur seberapa besar nilai tambah kompleksitas model non-linear (*XGBoost* dan *MLP*).
+2. Menghasilkan probabilitas terkalibrasi secara alami (*Brier Score* `0.0177` pada *validation set*), penting untuk sistem pemeringkatan risiko restorasi lahan SDG 15.
+3. Koefisien $\mathbf{w}$ pada fitur terstandarisasi dapat diinterpretasikan langsung guna memvalidasi arah pengaruh ekologis (mis. kedekatan sawit eksisting meningkatkan risiko, sedangkan kawasan lindung menekan risiko).
 
 #### 6.1.2 Hypothesis Space & Inductive Bias  **[M]**
 
-- **Model family / arsitektur:** [misal: model linear]
-- **Hypothesis space:** [himpunan fungsi yang dapat direpresentasikan, misal: batas keputusan linear]
-- **Inductive bias / asumsi:** [misal: hubungan fitur-target linear, fitur independen]
-- **Implikasi terhadap dataset Anda:** [apakah asumsi cocok dengan data?]
+- **Model family / arsitektur:** *Generalized Linear Model* (klasifikasi biner linear).
+- **Hypothesis space:** Himpunan seluruh fungsi pemisah linear (*hyperplane*) di ruang fitur terstandarisasi $\mathcal{H} = \{ f(\mathbf{x}) = \sigma(\beta_0 + \mathbf{w}^\top \mathbf{x}) \mid \mathbf{w} \in \mathbb{R}^{74}, \beta_0 \in \mathbb{R} \}$.
+- **Inductive bias / asumsi:** Hubungan antara setiap fitur terhadap *log-odds* konversi lahan bersifat **linear dan aditif** (tidak ada interaksi otomatis antar-fitur kecuali yang secara eksplisit direkayasa pada tahap *Feature Engineering*).
+- **Implikasi terhadap dataset Anda:** Asumsi linear cukup mampu menangkap tren monotonik kuat (semakin dekat sawit eksisting, semakin tinggi peluang konversi), terlebih setelah fitur non-linear seperti `inv_dist_palm`, `inv_dist_recent_palm`, dan interaksi kunci (`access_x_near_palm`, `recent_x_near_palm`) ditambahkan pada Bab 5.2. Namun, *Logistic Regression* tetap terbatas dalam menangkap aturan ambang batas (*threshold*) non-linear multi-kondisi yang umum terjadi pada data geospasial dan iklim.
 
 #### 6.1.3 Implementasi (Ringkas)  **[M]**
+Implementasi lengkap tersedia pada notebook Google Colab `03_model_design_baseline_ml.ipynb` dan skrip `kode/baseline_logreg.py`:
 ```python
-# Contoh kode (opsional, bisa dipindah ke GitHub)
 from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedGroupKFold
 
-model_baseline = LogisticRegression(C=1.0, max_iter=100)
-model_baseline.fit(X_train, y_train)
-y_pred_baseline = model_baseline.predict(X_test)
+# 1. Sebelum Tuning (Default)
+lr_default = LogisticRegression(C=1.0, max_iter=100, solver="lbfgs", random_state=42)
+lr_default.fit(X_tr, y_tr)
+
+# 2. Sesudah Tuning (C optimal dari 5-Fold Spatial Block CV + OOF F1 threshold)
+lr_tuned = LogisticRegression(C=0.05, max_iter=1500, solver="lbfgs", random_state=42)
+lr_tuned.fit(X_tr, y_tr)
+val_proba = lr_tuned.predict_proba(X_va)[:, 1]
+val_pred = (val_proba >= 0.1550).astype(int)  # threshold dipilih dari OOF Train
 ```
 
 #### 6.1.4 Optimization: Objective, Hyperparameter & Regularisasi  **[O]**
 
-**Objective/loss yang dioptimalkan:** [misal: log-loss + L2]  
-**Parameter yang digunakan:**
-```
-[Tuliskan parameter penting, contoh:]
-- C (regularization): 1.0
-- solver: 'lbfgs'
-- max_iter: 100
+**Objective/loss yang dioptimalkan:** *Regularized Binary Cross-Entropy (Log-Loss) + Penalti $L_2$*:
+$$\mathcal{L}(\mathbf{w}, \beta_0) = -\frac{1}{N} \sum_{i=1}^{N} \Big[ y_i \log(\hat{p}_i) + (1 - y_i)\log(1 - \hat{p}_i) \Big] + \frac{1}{2C}\|\mathbf{w}\|_2^2$$
+
+**Parameter & Tuning (5-Fold Spatial Block CV pada `Train`, 734 blok spasial, waktu total `219,7 detik`):**
+```text
+- Metode Tuning : Grid Search pada C ∈ [0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 5.0]
+- Skema Validasi: 5-Fold StratifiedGroupKFold berbasis block_id (~22 km) di Train
+- Solver        : 'lbfgs' (max_iter = 1500)
+- Regularisasi  : L2 (Ridge), Best C = 0.05 (CV PR-AUC = 0.2320 ± 0.0272; OOF ROC-AUC = 0.9052)
+- Threshold F1  : 0.1550 (dipilih otomatis secara data-driven dari kurva PR Out-of-Fold Train)
 ```
 
-#### 6.1.5 Hasil Awal  **[O → P]**
+| Nilai `C` | 5-Fold Spatial CV PR-AUC (Mean ± SD) | OOF ROC-AUC |
+|----------:|-------------------------------------:|------------:|
+| `0.005` | `0.2292 ± 0.0281` | `0.9059` |
+| `0.010` | `0.2308 ± 0.0273` | `0.9060` |
+| **`0.050` (Terbaik)** | **`0.2320 ± 0.0272`** | **`0.9052`** |
+| `0.100` | `0.2318 ± 0.0267` | `0.9055` |
+| `0.500` | `0.2319 ± 0.0263` | `0.9051` |
+| `1.000` | `0.2319 ± 0.0261` | `0.9052` |
+| `5.000` | `0.2317 ± 0.0263` | `0.9051` |
 
-**[Tuliskan hasil awal pada validation set; evaluasi akhir pada test set dijelaskan di Bab 7]**
+#### 6.1.5 Hasil Awal (Train & Validation Set — Google Colab)  **[O → P]**
+
+Evaluasi dilakukan pada **Validation Set (`53.634` baris, `1.131` positif / `2,11%`, `145` blok spasial baru)** sementara *Test Set* tetap diisolasi:
+
+| Konfigurasi Baseline | Split | Thr | Accuracy | Precision | Recall | F1-Score | PR-AUC | Lift | ROC-AUC | Bal. Acc | MCC | Brier | TN / FP / FN / TP | Waktu Latih |
+|----------------------|:-----:|----:|---------:|----------:|-------:|---------:|-------:|-----:|--------:|---------:|----:|------:|------------------:|------------:|
+| **1. LR Default** (Sebelum Tuning, `C=1.0`, `thr=0.5`) | Train | `0.500` | `0.9799` | `0.5362` | `0.0556` | `0.1008` | `0.2488` | `12.28×` | `0.9134` | `0.5273` | `0.1680` | `0.0171` | `315168 / 314 / 6164 / 363` | `8.76 s` |
+| **1. LR Default** (Sebelum Tuning, `C=1.0`, `thr=0.5`) | **Val** | **`0.500`** | **`0.9792`** | **`0.5435`** | **`0.0884`** | **`0.1521`** | **`0.2570`** | **`12.19×`** | **`0.9205`** | **`0.5434`** | **`0.2133`** | **`0.0177`** | **`52419 / 84 / 1031 / 100`** | `8.76 s` |
+| **2. LR Balanced Default** (`class_weight='balanced'`, `thr=0.5`) | Train | `0.500` | `0.8217` | `0.0902` | `0.8584` | `0.1633` | `0.2320` | `11.44×` | `0.9153` | `0.8397` | `0.2427` | `0.1234` | `258988 / 56494 / 924 / 5603` | `26.47 s` |
+| **2. LR Balanced Default** (`class_weight='balanced'`, `thr=0.5`) | **Val** | **`0.500`** | **`0.8036`** | **`0.0878`** | **`0.8851`** | **`0.1597`** | **`0.2432`** | **`11.53×`** | **`0.9199`** | **`0.8435`** | **`0.2412`** | **`0.1352`** | **`42101 / 10402 / 130 / 1001`** | `26.47 s` |
+| **3. LR Tuned** (Sesudah Tuning: `C=0.05`, OOF `thr=0.1550`) | Train | `0.155` | `0.9672` | `0.2740` | `0.3751` | `0.3167` | `0.2485` | `12.26×` | `0.9134` | `0.6772` | `0.3042` | `0.0171` | `308996 / 6486 / 4079 / 2448` | `5.70 s` |
+| **3. LR Tuned** (Sesudah Tuning: `C=0.05`, OOF `thr=0.1550`) | **Val** | **`0.155`** | **`0.9643`** | **`0.2663`** | **`0.3961`** | **`0.3185`** | **`0.2566`** | **`12.17×`** | **`0.9208`** | **`0.6863`** | **`0.3072`** | **`0.0177`** | **`51269 / 1234 / 683 / 448`** | **`5.70 s`** |
+
+**Analisis Singkat Baseline:**
+- **Sebelum vs Sesudah Tuning:** Pada `LR Default (thr=0.5)`, terjadi *accuracy paradox* — Accuracy tampak `97,92%`, tetapi Recall hanya `8,84%` (`1.031` dari `1.131` konversi sawit terlewat) sehingga F1-Score hanya `0.1521`. Dengan tuning `C=0.05` dan pemilihan *threshold* optimal OOF (`0.1550`), **Validation F1-Score melonjak lebih dari 2× lipat (`0.1521 -> 0.3185`)**, Recall meningkat `4,5×` (`0.0884 -> 0.3961`), MCC naik (`0.2133 -> 0.3072`), dan probabilitas tetap terkalibrasi baik (`Brier = 0.0177`) dengan waktu latih hanya `5,70 detik` (inferensi `0,027 detik`).
+- **Generalisasi:** Tidak terdapat *overfitting* (`Train F1 = 0.3167` vs `Val F1 = 0.3185`; `Train ROC-AUC = 0.9134` vs `Val ROC-AUC = 0.9208`).
+- **Skenario Operasional (Operating Points di Validation, threshold dari OOF):** Pada kebijakan `Target Recall = 0.80` (`threshold = 0.0285`), model baseline menangkap **`85,32%`** lahan terkonversi dengan menandai `17,48%` (`9.373` sel) lahan terbakar (`Precision = 0.1030`).
 
 ---
 
@@ -352,64 +410,164 @@ y_pred_baseline = model_baseline.predict(X_test)
 
 #### 6.2.1 Deskripsi Model  **[M]**
 
-**Nama Model:** [Nama model, misal: Random Forest / XGBoost]  
+**Nama Model:** *Extreme Gradient Boosting* (`XGBClassifier`)  
 **Teori Singkat:**  
-[Jelaskan bagaimana algoritma ini bekerja]
+XGBoost adalah algoritma *Gradient Boosted Decision Trees (GBDT)* yang membangun ansambel $K$ pohon regresi (CART) secara sekuensial (*additive training*):
+
+$$\hat{y}_i^{(t)} = \hat{y}_i^{(t-1)} + \eta f_t(\mathbf{x}_i), \quad \mathcal{L}^{(t)} = \sum_{i=1}^{N} l\big(y_i, \hat{y}_i^{(t-1)} + f_t(\mathbf{x}_i)\big) + \sum_{k=1}^{t} \Omega(f_k)$$
+
+Setiap pohon baru $f_t$ dioptimalkan menggunakan aproksimasi deret Taylor orde kedua (gradien $g_i$ dan Hessian $h_i$) dengan penalti kompleksitas pohon $\Omega(f) = \gamma T + \frac{1}{2}\lambda \sum_{j=1}^T w_j^2 + \alpha \sum_{j=1}^T |w_j|$. Implementasi menggunakan metode histogram (`tree_method="hist"`) yang dipercepat pada **CUDA GPU (Google Colab T4)**.
 
 **Alasan Pemilihan:**  
-[Mengapa memilih model ini?]
+Data konversi lahan pasca-karhutla memiliki **interaksi non-linear dan efek ambang batas tajam** (misalnya risiko melonjak drastis hanya ketika jarak ke kebun sawit baru $< 1\text{ km}$, fraksi ekspansi 3 tahun terakhir tinggi, berada di luar kawasan lindung, serta mengalami kekeringan). XGBoost secara alami menangkap interaksi bersyarat tersebut tanpa perlu mendefinisikan semua kombinasi polinomial secara manual.
 
 **Keunggulan:**
-- [Sebutkan keunggulan]
+- Mampu memodelkan interaksi fitur non-linear orde tinggi dan efek ambang batas (*threshold*) secara otomatis.
+- Mendukung regularisasi struktural eksplisit (`gamma`, `min_child_weight`, `reg_lambda`, `reg_alpha`, `subsample`, `colsample_bytree`) serta *early stopping* berbasis `aucpr`.
+- Mendukung penyeimbangan kelas melalui `scale_pos_weight` (dikombinasikan dengan koreksi kalibrasi *prior log-odds*) dan sangat cepat dengan akselerasi GPU (`3,82–8,68 detik` per model tunggal di T4 GPU).
+- Menyediakan *Feature Importance (Gain)* yang informatif untuk mendukung prioritisasi kebijakan SDG 15.
 
 **Kelemahan:**
-- [Sebutkan kelemahan]
+- Lebih rentan terhadap *overfitting* pada blok geografis jika kedalaman pohon dan bobot daun tidak diregularisasi ketat (terbukti pada model *default* dengan gap Train–Val PR-AUC sangat lebar).
+- Penggunaan `scale_pos_weight > 1` menggeser skala probabilitas mentah ke atas sehingga membutuhkan tahap kalibrasi analitik *prior log-odds* agar probabilitas tetap akurat (*Brier Score* rendah).
 
 #### 6.2.2 Hypothesis Space & Inductive Bias  **[M]**
 
-- **Model family / arsitektur:** [misal: ensemble pohon keputusan]
-- **Hypothesis space:** [fungsi non-linear piecewise, interaksi fitur otomatis, dll.]
-- **Inductive bias / asumsi:** [misal: data tabular dengan struktur ambang/threshold]
-- **Perbandingan dengan baseline:** [apa yang bisa dipelajari model ini yang tidak bisa baseline?]
+- **Model family / arsitektur:** *Ensemble* pohon keputusan berbasis *gradient boosting* (*GBDT*).
+- **Hypothesis space:** Himpunan penjumlahan fungsi tangga non-linear (*piecewise-constant functions*) yang mempartisi ruang fitur $\mathbb{R}^{74}$ menjadi himpunan wilayah hiper-persegi panjang (*axis-aligned splits*).
+- **Inductive bias / asumsi:** Data tabular heterogen dengan pola ambang batas lokal dan interaksi non-linear antar-fitur (tahan terhadap distribusi miring, perbedaan skala, dan multikolinearitas fitur geospasial).
+- **Perbandingan dengan baseline:** Berbeda dengan *Logistic Regression* yang membatasi keputusan pada satu *hyperplane* global, XGBoost dapat membentuk aturan keputusan bertingkat (seperti membedakan dinamika ekspansi di Riau vs Sumatera Selatan atau membedakan kebakaran lahan gambut dekat kebun sawit baru vs kebakaran di kawasan lindung) sehingga meningkatkan **PR-AUC**, **ROC-AUC**, dan **F1-Score** secara konsisten di atas *baseline*.
 
 #### 6.2.3 Implementasi (Ringkas)  **[M]**
+Implementasi lengkap tersedia pada notebook Google Colab `03_model_design_advanced_ml.ipynb` dan skrip `kode/train_xgboost_cv.py`:
 ```python
-# Contoh kode
-from sklearn.ensemble import RandomForestClassifier
+import numpy as np
+import xgboost as xgb
 
-model_advanced = RandomForestClassifier(
-    n_estimators=100,
-    max_depth=10,
-    random_state=42
+def calibrate_spw(proba, spw):
+    # Koreksi analitik prior log-odds agar probabilitas tetap terkalibrasi saat spw > 1.
+    if spw <= 1.0:
+        return proba
+    p = np.clip(proba, 1e-7, 1.0 - 1e-7)
+    return 1.0 / (1.0 + np.exp(-(np.log(p / (1.0 - p)) - np.log(spw))))
+
+# 1. Sebelum Tuning (Parameter Awal Default)
+xgb_default = xgb.XGBClassifier(
+    objective="binary:logistic", eval_metric="aucpr", tree_method="hist", device="cuda",
+    n_estimators=100, max_depth=6, learning_rate=0.1, scale_pos_weight=1.0, random_state=42
 )
-model_advanced.fit(X_train, y_train)
-y_pred_advanced = model_advanced.predict(X_test)
+xgb_default.fit(X_tr, y_tr, verbose=False)
+
+# 2. Sesudah Tuning (Best Params Trial 13 + Early Stopping + Kalibrasi Prior Log-Odds)
+best_params = dict(
+    max_depth=8, learning_rate=0.03, n_estimators=386, subsample=0.8,
+    colsample_bytree=0.8, min_child_weight=80, gamma=5.0, reg_lambda=5.0,
+    reg_alpha=0.0, scale_pos_weight=5.0, max_bin=512
+)
+xgb_tuned = xgb.XGBClassifier(
+    objective="binary:logistic", eval_metric="aucpr", tree_method="hist",
+    device="cuda", random_state=42, **best_params
+)
+xgb_tuned.fit(X_tr, y_tr, verbose=False)
+val_proba = calibrate_spw(xgb_tuned.predict_proba(X_va)[:, 1], spw=5.0)
+val_pred = (val_proba >= 0.1477).astype(int)  # threshold F1 optimal dari OOF Train
 ```
 
 #### 6.2.4 Optimization: Hyperparameter Tuning  **[O]**
 
-**Parameter yang digunakan:**
-```
-[Tuliskan parameter penting, contoh:]
-- n_estimators: 100
-- max_depth: 10
-- learning_rate: 0.1
-- min_samples_split: 2
+**Parameter Awal (Sebelum Tuning):**
+```text
+- n_estimators     : 100
+- max_depth        : 6
+- learning_rate    : 0.1
+- min_child_weight : 1 (default)
+- subsample        : 1.0 | colsample_bytree : 1.0
+- gamma            : 0.0 | reg_lambda : 1.0 | reg_alpha : 0.0
+- scale_pos_weight : 1.0 (dan pembanding balanced = 48.33)
+- threshold        : 0.5000
 ```
 
-**Hyperparameter Tuning (WAJIB minimal 1 metode sederhana):**
-- Metode: [Grid Search / Random Search / Bayesian Optimization]
-- Search space: [rentang parameter yang dicoba]
-- Skema validasi: [k-fold CV / validation set]
-- Best parameters: [...]
-- Skor validasi sebelum vs sesudah tuning: [...]
+**Hyperparameter Tuning (Random Search + 5-Fold Spatial Block CV + Per-Fold Early Stopping pada Google Colab T4 GPU):**
+- **Metode:** *Randomized Search* (`ParameterSampler`, `15` trial acak + `1` konfigurasi *anchor* = `16` konfigurasi, total waktu tuning `562,3 detik` di GPU T4).
+- **Search space:**
+  - `max_depth`: `[4, 5, 6, 7, 8]`
+  - `learning_rate`: `[0.03, 0.05]`
+  - `subsample`: `[0.7, 0.8, 0.9]` | `colsample_bytree`: `[0.5, 0.65, 0.8]`
+  - `min_child_weight`: `[10, 20, 40, 80]`
+  - `gamma`: `[0.0, 0.5, 1.0, 2.0, 5.0]`
+  - `reg_lambda`: `[5.0, 10.0, 25.0, 50.0]` | `reg_alpha`: `[0.0, 0.5, 2.0, 5.0]`
+  - `scale_pos_weight`: `[1.0, 2.0, 5.0, 10.0, 20.0]`
+  - `max_bin`: `[256, 512]`
+  - `n_estimators`: `2500` dengan `early_stopping_rounds = 80` berbasis `aucpr` pada setiap fold.
+- **Skema validasi:** **5-Fold `StratifiedGroupKFold` pada `block_id` (~22 km)** di dalam `Train` (`322.009` baris, `734` blok spasial), kemudian dievaluasi pada `Validation Set` (`53.634` baris, `145` blok spasial baru).
+- **Best parameters (Trial 13):**
+```text
+- max_depth        : 8
+- learning_rate    : 0.03
+- n_estimators     : 386 (median best_iteration early stopping)
+- subsample        : 0.8
+- colsample_bytree : 0.8
+- min_child_weight : 80
+- gamma            : 5.0
+- reg_lambda       : 5.0
+- reg_alpha        : 0.0
+- scale_pos_weight : 5.0 (dengan koreksi kalibrasi prior log-odds)
+- max_bin          : 512
+- OOF F1 threshold : 0.1477
+```
+- **Skor Validasi Sebelum vs Sesudah Tuning:**
+  - **5-Fold Spatial CV PR-AUC (Train OOF):** `0.2756 ± 0.0243` (anchor) → **`0.2793 ± 0.0238`** (Trial 13 terbaik).
+  - **Validation Set PR-AUC:** `0.2652` (*XGB Default `spw=1`*) / `0.2717` (*XGB Default `spw=48.33`*) → **`0.2888`** (*XGB Tuned Single*) dan **`0.2949`** (*XGB Tuned 5-Fold Spatial Bag*, naik `+0.0297` atau **lift `14,0×`** dibanding acak `0.0211`).
+  - **Validation Set ROC-AUC:** `0.9318` → **`0.9360`** (*Single*) dan **`0.9365`** (*5-Fold Spatial Bag*).
+  - **Validation Set F1-Score:** `0.1301` (*Default `spw=1`, `thr=0.5`*) / `0.2154` (*Default `spw=48.33`, `thr=0.5`*) → **`0.3515`** (*Single*) dan **`0.3514`** (*5-Fold Spatial Bag*, melonjak **2,7× lipat** dibanding default!).
+  - **Uji Ablasi Tanpa `fire_year`:** 5-Fold Spatial CV PR-AUC tetap **`0.2751 ± 0.0223`** dengan OOF ROC-AUC **`0.9215`** (hanya turun `0.0042` dari `0.2793`), membuktikan performa model bertumpu pada pola spasial-ekologis sejati dan bukan sekadar tren tahun.
 
 #### 6.2.5 Kontrol Overfitting  **[O]**
-[Jelaskan regularisasi/pembatasan kompleksitas yang dipakai, misal: max_depth, min_samples_leaf, early stopping pada boosting]
 
-#### 6.2.6 Hasil Model  **[O → P]**
+Pada kondisi *sebelum tuning* (`XGB Default`), terlihat indikasi **overfitting spasial yang tajam**: `Train PR-AUC = 0.5751` berbanding `Validation PR-AUC = 0.2652` (*gap* `0.3099`), serta pada `XGB Balanced Default` (`Train Recall = 0.9718` vs `Val Recall = 0.8205`, `Brier = 0.0868`). Untuk mengendalikan *overfitting* pada blok geografis baru, diterapkan enam mekanisme regularisasi sekaligus:
+1. **Pembatasan Ukuran Daun (`min_child_weight = 80`):** Mencegah pembentukan daun spesifik yang hanya menghafal segelintir sel terbakar lokal pada satu blok spasial.
+2. **Penalti Pemisahan Minimum (`gamma = 5.0`):** Sebuah cabang pohon hanya boleh dipecah apabila menghasilkan penurunan *loss* minimal `5.0`, sehingga memangkas *split* berbasis *noise*.
+3. **Regularisasi Bobot Daun $L_2$ (`reg_lambda = 5.0`):** Meredam besaran bobot daun agar prediksi tidak ekstrem.
+4. **Stochastic Subsampling (`subsample = 0.8`, `colsample_bytree = 0.8`):** Setiap pohon hanya melatih 80% baris dan 80% fitur secara acak sehingga mengurangi korelasi antar-pohon.
+5. **Learning Rate Kecil + Per-Fold Early Stopping (`learning_rate = 0.03`, `early_stopping_rounds = 80` pada `aucpr`):** Menghentikan pertumbuhan pohon tepat sebelum kinerja pada blok validasi spasial menurun (berhenti stabil di median `386` iterasi).
+6. **Spatial-CV Bagging (5-Fold Ensemble) & Kalibrasi Prior Log-Odds:** Merata-ratakan probabilitas terkalibrasi dari 5 model *spatial fold* menurunkan varians antar-wilayah sekaligus meningkatkan `Validation PR-AUC` dari `0.2888` menjadi **`0.2949`** dengan `Brier Score` sangat rendah (**`0.0172`**).
 
-**[Tuliskan hasil pada validation set; evaluasi akhir dijelaskan di Bab 7]**
+#### 6.2.6 Hasil Model & Perbandingan Awal Baseline vs Advanced (Validation Set — Minggu 3)  **[O → P]**
+
+Tabel berikut menyajikan perbandingan lengkap **Baseline (Logistic Regression)** vs **Advanced (XGBoost)** sebelum dan sesudah tuning pada **Validation Set (`53.634` baris, `1.131` positif / `2,11%`)**:
+
+| Model & Tahap | Threshold | Accuracy | Precision | Recall | F1-Score | PR-AUC | ROC-AUC | MCC | Brier | Waktu Latih |
+|---------------|----------:|---------:|----------:|-------:|---------:|-------:|--------:|----:|------:|------------:|
+| 1. LR Default (Sebelum Tuning, `thr=0.5`) | `0.5000` | `0.9792` | `0.5435` | `0.0884` | `0.1521` | `0.2570` | `0.9205` | `0.2133` | `0.0177` | `8.76 s` |
+| 2. LR Balanced Default (Sebelum Tuning, `thr=0.5`) | `0.5000` | `0.8036` | `0.0878` | `0.8851` | `0.1597` | `0.2432` | `0.9199` | `0.2412` | `0.1352` | `26.47 s` |
+| **3. LR Tuned (Baseline Terbaik: `C=0.05`, OOF thr)** | **`0.1550`** | **`0.9643`** | **`0.2663`** | **`0.3961`** | **`0.3185`** | **`0.2566`** | **`0.9208`** | **`0.3072`** | **`0.0177`** | **`5.70 s`** |
+| 4. XGB Default (Sebelum Tuning: `spw=1`, `thr=0.5`) | `0.5000` | `0.9791` | `0.5250` | `0.0743` | `0.1301` | `0.2652` | `0.9318` | `0.1918` | `0.0175` | `3.82 s` |
+| 5. XGB Balanced Default (Sebelum Tuning: `spw=48.3`, `thr=0.5`) | `0.5000` | `0.8740` | `0.1240` | `0.8205` | `0.2154` | `0.2717` | `0.9301` | `0.2884` | `0.0868` | `3.64 s` |
+| **6. XGB Tuned Single + Calib (Sesudah Tuning)** | **`0.1477`** | **`0.9675`** | **`0.3035`** | **`0.4173`** | **`0.3515`** | **`0.2888`** | **`0.9360`** | **`0.3397`** | **`0.0172`** | **`8.68 s`** |
+| **7. XGB Tuned 5-Fold Spatial Bag + Calib (Terbaik)** | **`0.1477`** | **`0.9692`** | **`0.3157`** | **`0.3961`** | **`0.3514`** | **`0.2949`** | **`0.9365`** | **`0.3381`** | **`0.0172`** | **`40.35 s`** |
+
+**Analisis Tambahan pada Validation Set (`XGB Tuned 5-Fold Spatial Bag + Calib`):**
+- **Keunggulan atas Baseline:** XGBoost Tuned Spatial Bag mengungguli *Baseline Logistic Regression Tuned* di seluruh metrik utama: **PR-AUC `+0.0383`** (`0.2566 -> 0.2949`), **ROC-AUC `+0.0157`** (`0.9208 -> 0.9365`), **F1-Score `+0.0329`** (`0.3185 -> 0.3514`), **Precision `+0.0494`** (`0.2663 -> 0.3157`), **MCC `+0.0309`** (`0.3072 -> 0.3381`), serta **Brier Score lebih rendah** (`0.0177 -> 0.0172`).
+- **Operating Points (Skenario Kebijakan Target Recall, threshold dari OOF):**
+
+| Target Recall (Kebijakan) | Threshold OOF | Precision Aktual | Recall Aktual | Sel Ditandai | Flagged (%) |
+|--------------------------:|--------------:|-----------------:|--------------:|-------------:|------------:|
+| `0.50` | `0.0906` | `0.2370` | `0.5305` | `2.532` | `4,72%` |
+| `0.70` | `0.0383` | `0.1614` | `0.7533` | `5.279` | `9,84%` |
+| `0.80` | `0.0215` | `0.1249` | `0.8594` | `7.780` | `14,51%` |
+
+  *(Artinya: untuk menangkap **85,94%** lahan terbakar yang kelak menjadi sawit, instansi KLHK/BRGM cukup memfokuskan pengawasan pada **14,51%** area terbakar — jauh lebih hemat dibanding baseline yang membutuhkan `17,48%` area.)*
+
+- **Slice Error Analysis per Provinsi (Validation Set):**
+
+| Provinsi | Jumlah Sel (N) | Positif | PR-AUC | ROC-AUC | Precision | Recall | F1-Score |
+|----------|---------------:|--------:|-------:|--------:|----------:|-------:|---------:|
+| **Riau** | `8.106` | `291` | **`0.4651`** | **`0.9502`** | `0.3880` | `0.6014` | **`0.4717`** |
+| **Central Kalimantan** | `13.807` | `209` | `0.2866` | `0.9461` | `0.3065` | `0.4545` | `0.3661` |
+| **West Kalimantan** | `17.161` | `249` | `0.2361` | `0.9477` | `0.2723` | `0.4177` | `0.3296` |
+| **South Sumatra** | `14.560` | `382` | `0.2140` | `0.9031` | `0.2681` | `0.1937` | `0.2249` |
+
+  *(Performa tertinggi dicapai di **Riau** dengan PR-AUC `0.4651` dan F1 `0.4717`, sedangkan **South Sumatra** memiliki Recall terendah `0.1937` pada threshold global `0.1477` — menjadi bahan berharga untuk *error analysis* & iterasi model Deep Learning pada tahap berikutnya.)*
 
 ---
 
