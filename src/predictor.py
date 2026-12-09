@@ -9,14 +9,170 @@ langsung tampil instan tanpa layar kosong saat startup.
 """
 from __future__ import annotations
 
+import io
 import json
 import math
+import pickle
 import sys
+import zipfile
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import joblib
 import numpy as np
+
+
+# ==============================================================================
+# LOADER & INFERENSI PURE-NUMPY UNTUK CHECKPOINT PYTORCH (.pt)
+# Memungkinkan inferensi TabularResMLP / TabularMLP yang identik dengan PyTorch
+# di Streamlit Cloud tanpa harus mengunduh wheel PyTorch CUDA (>3 GB).
+# ==============================================================================
+_TORCH_STORAGE_DTYPE = {
+    "FloatStorage": "f4",
+    "DoubleStorage": "f8",
+    "HalfStorage": "f2",
+    "LongStorage": "i8",
+    "IntStorage": "i4",
+    "ShortStorage": "i2",
+    "CharStorage": "i1",
+    "ByteStorage": "u1",
+    "BoolStorage": "?",
+}
+
+
+def _rebuild_tensor_numpy(
+    storage: np.ndarray,
+    storage_offset: int,
+    size: Tuple[int, ...],
+    stride: Tuple[int, ...],
+    requires_grad: bool = False,
+    backward_hooks: Any = None,
+) -> np.ndarray:
+    shape = tuple(int(s) for s in size)
+    if len(shape) == 0:
+        return np.asarray(storage[int(storage_offset)])
+    if any(d == 0 for d in shape):
+        return np.empty(shape, dtype=storage.dtype)
+    itemsize = storage.strides[0]
+    byte_strides = tuple(int(st) * itemsize for st in stride)
+    return np.lib.stride_tricks.as_strided(
+        storage[int(storage_offset):],
+        shape=shape,
+        strides=byte_strides,
+    ).copy()
+
+
+def _load_torch_ckpt_numpy(path: Path) -> Dict[str, Any]:
+    """Membaca arsip checkpoint PyTorch (.pt format ZIP) langsung ke array NumPy."""
+    with zipfile.ZipFile(path, "r") as zf:
+        data_pkls = [n for n in zf.namelist() if n.endswith("/data.pkl") or n == "data.pkl"]
+        if not data_pkls:
+            raise ValueError(f"Format checkpoint PyTorch ZIP tidak dikenali: {path.name}")
+        pkl_name = data_pkls[0]
+        prefix = pkl_name[: -len("data.pkl")]
+
+        endian = "<"
+        byteorder_name = prefix + "byteorder"
+        if byteorder_name in zf.namelist():
+            bo = zf.read(byteorder_name).decode("ascii", errors="ignore").strip().lower()
+            if bo == "big":
+                endian = ">"
+
+        class _TorchZipUnpickler(pickle.Unpickler):
+            def find_class(self, module: str, name: str) -> Any:
+                if module == "collections" and name == "OrderedDict":
+                    return OrderedDict
+                if module == "torch" and name in _TORCH_STORAGE_DTYPE:
+                    return name
+                if module == "torch._utils" and name in ("_rebuild_tensor_v2", "_rebuild_tensor"):
+                    return _rebuild_tensor_numpy
+                if module in ("numpy._core.multiarray", "numpy.core.multiarray") and name == "_reconstruct":
+                    return np._core.multiarray._reconstruct if hasattr(np, "_core") else np.core.multiarray._reconstruct
+                if module == "numpy" and name in ("ndarray", "dtype"):
+                    return getattr(np, name)
+                raise pickle.UnpicklingError(f"Global tidak didukung dalam loader NumPy: {module}.{name}")
+
+            def persistent_load(self, pid: Any) -> Any:
+                if isinstance(pid, tuple) and len(pid) >= 5 and pid[0] == "storage":
+                    _, stype, key, _loc, _numel = pid[:5]
+                    dtype_code = _TORCH_STORAGE_DTYPE.get(str(stype))
+                    if dtype_code is None:
+                        raise pickle.UnpicklingError(f"Tipe storage PyTorch tidak didukung: {stype}")
+                    raw = zf.read(f"{prefix}data/{key}")
+                    return np.frombuffer(raw, dtype=np.dtype(endian + dtype_code)).copy()
+                raise pickle.UnpicklingError(f"Persistent ID tidak dikenali: {pid}")
+
+        return _TorchZipUnpickler(io.BytesIO(zf.read(pkl_name))).load()
+
+
+def _np_linear(x: np.ndarray, weight: np.ndarray, bias: np.ndarray) -> np.ndarray:
+    return x @ weight.astype(np.float32, copy=False).T + bias.astype(np.float32, copy=False)
+
+
+def _np_batchnorm1d(x: np.ndarray, state: Dict[str, np.ndarray], prefix: str, eps: float = 1e-5) -> np.ndarray:
+    mean = state[f"{prefix}.running_mean"].astype(np.float32, copy=False)
+    var = state[f"{prefix}.running_var"].astype(np.float32, copy=False)
+    weight = state[f"{prefix}.weight"].astype(np.float32, copy=False)
+    bias = state[f"{prefix}.bias"].astype(np.float32, copy=False)
+    return (x - mean) / np.sqrt(var + np.float32(eps)) * weight + bias
+
+
+def _np_activation(x: np.ndarray, name: str) -> np.ndarray:
+    name = name.lower()
+    if name == "relu":
+        return np.maximum(x, np.float32(0.0))
+    if name == "silu":
+        x64 = x.astype(np.float64)
+        sig = 1.0 / (1.0 + np.exp(-np.clip(x64, -60.0, 60.0)))
+        return (x64 * sig).astype(np.float32)
+    if name == "gelu":
+        erf_vec = np.frompyfunc(math.erf, 1, 1)
+        x64 = x.astype(np.float64)
+        out = 0.5 * x64 * (1.0 + erf_vec(x64 / math.sqrt(2.0)).astype(np.float64))
+        return out.astype(np.float32)
+    raise ValueError(f"Aktivasi tidak dikenali: {name}")
+
+
+def _np_forward_dl(x_in: np.ndarray, state: Dict[str, np.ndarray], cfg: dict) -> np.ndarray:
+    """Forward pass mode eval() yang identik secara matematis dengan TabularResMLP / TabularMLP PyTorch."""
+    x = np.asarray(x_in, dtype=np.float32)
+    act = str(cfg.get("activation", "silu"))
+    arch = str(cfg.get("arch", "resmlp")).lower()
+
+    if arch == "resmlp":
+        h = _np_linear(x, state["stem.weight"], state["stem.bias"])
+        n_res = int(cfg.get("n_res_blocks", 1))
+        for i in range(n_res):
+            p = f"res_blocks.{i}.block"
+            r = _np_batchnorm1d(h, state, f"{p}.0")
+            r = _np_activation(r, act)
+            r = _np_linear(r, state[f"{p}.3.weight"], state[f"{p}.3.bias"])
+            r = _np_batchnorm1d(r, state, f"{p}.4")
+            r = _np_activation(r, act)
+            r = _np_linear(r, state[f"{p}.7.weight"], state[f"{p}.7.bias"])
+            h = h + r
+        h = _np_batchnorm1d(h, state, "head.0")
+        h = _np_activation(h, act)
+        h = _np_linear(h, state["head.3.weight"], state["head.3.bias"])
+        h = _np_batchnorm1d(h, state, "head.4")
+        h = _np_activation(h, act)
+        out = _np_linear(h, state["output_layer.weight"], state["output_layer.bias"])
+        return out.squeeze(-1).astype(np.float64)
+
+    if arch == "mlp":
+        h = x
+        use_bn = bool(cfg.get("use_batchnorm", True))
+        for i in range(len(cfg["hidden_dims"])):
+            p = f"hidden_blocks.{i}"
+            h = _np_linear(h, state[f"{p}.0.weight"], state[f"{p}.0.bias"])
+            if use_bn:
+                h = _np_batchnorm1d(h, state, f"{p}.1")
+            h = _np_activation(h, act)
+        out = _np_linear(h, state["output_layer.weight"], state["output_layer.bias"])
+        return out.squeeze(-1).astype(np.float64)
+
+    raise ValueError(f"Arsitektur tidak dikenali: {arch}")
 
 
 def _safe_joblib_load(path: Path) -> Any:
@@ -263,53 +419,92 @@ class ModelHub:
                         f"(kemungkinan perbedaan versi pandas/scikit-learn): {exc}"
                     )
 
-        # 2. Model 3 — Deep Learning (PyTorch di-import hanya jika file .pt tersedia)
+        # 2. Model 3 — Deep Learning (PyTorch jika tersedia; otomatis fallback ke pure-NumPy untuk Streamlit Cloud)
         dl_bag_p = self._find_artifact("dl_spatial_bag_5fold.pt")
         dl_sgl_p = self._find_artifact("dl_best_single.pt")
         if dl_bag_p is not None or dl_sgl_p is not None:
+            torch_mod = None
             try:
-                import torch
+                import torch as _torch
+                torch_mod = _torch
+            except (ImportError, OSError):
+                torch_mod = None
 
-                if dl_bag_p is not None:
-                    ckpt = torch.load(dl_bag_p, map_location="cpu", weights_only=False)
-                    fold_models = []
-                    for st in ckpt["fold_states"]:
+            if torch_mod is not None:
+                try:
+                    if dl_bag_p is not None:
+                        ckpt = torch_mod.load(dl_bag_p, map_location="cpu", weights_only=False)
+                        fold_models = []
+                        for st in ckpt["fold_states"]:
+                            m = _build_torch_model(ckpt["cfg"], ckpt["input_dim"], ckpt["prior_prob"])
+                            m.load_state_dict(st)
+                            m.eval()
+                            fold_models.append(m)
+                        self.models["Deep Learning — ResMLP 5-Fold Bag (Terbaik)"] = {
+                            "type": "dl_bag",
+                            "path": dl_bag_p,
+                            "fold_models": fold_models,
+                            "fold_platt": ckpt["fold_platt"],
+                            "cfg": ckpt["cfg"],
+                            "thr_f1": float(ckpt["threshold_f1_oof"]),
+                            "thr_recall": {str(k): float(v) for k, v in ckpt["thresholds_recall"].items()},
+                            "short_name": "Deep Learning (ResMLP 5-Fold)",
+                        }
+                    elif dl_sgl_p is not None:
+                        ckpt = torch_mod.load(dl_sgl_p, map_location="cpu", weights_only=False)
                         m = _build_torch_model(ckpt["cfg"], ckpt["input_dim"], ckpt["prior_prob"])
-                        m.load_state_dict(st)
+                        m.load_state_dict(ckpt["state_dict"])
                         m.eval()
-                        fold_models.append(m)
-                    self.models["Deep Learning — ResMLP 5-Fold Bag (Terbaik)"] = {
-                        "type": "dl_bag",
-                        "path": dl_bag_p,
-                        "fold_models": fold_models,
-                        "fold_platt": ckpt["fold_platt"],
-                        "cfg": ckpt["cfg"],
-                        "thr_f1": float(ckpt["threshold_f1_oof"]),
-                        "thr_recall": {str(k): float(v) for k, v in ckpt["thresholds_recall"].items()},
-                        "short_name": "Deep Learning (ResMLP 5-Fold)",
-                    }
-                elif dl_sgl_p is not None:
-                    ckpt = torch.load(dl_sgl_p, map_location="cpu", weights_only=False)
-                    m = _build_torch_model(ckpt["cfg"], ckpt["input_dim"], ckpt["prior_prob"])
-                    m.load_state_dict(ckpt["state_dict"])
-                    m.eval()
-                    platt = (
-                        {"coef": ckpt["platt_coef"], "intercept": ckpt["platt_intercept"]}
-                        if ckpt.get("platt_coef") is not None
-                        else None
-                    )
-                    self.models["Deep Learning — ResMLP Single (Terbaik)"] = {
-                        "type": "dl_single",
-                        "path": dl_sgl_p,
-                        "model": m,
-                        "platt": platt,
-                        "cfg": ckpt["cfg"],
-                        "thr_f1": float(ckpt["threshold_f1_oof"]),
-                        "thr_recall": {str(k): float(v) for k, v in ckpt["thresholds_recall"].items()},
-                        "short_name": "Deep Learning (ResMLP Single)",
-                    }
-            except Exception as exc:
-                self.load_errors["deep_learning"] = f"Gagal memuat PyTorch model: {exc}"
+                        platt = (
+                            {"coef": ckpt["platt_coef"], "intercept": ckpt["platt_intercept"]}
+                            if ckpt.get("platt_coef") is not None
+                            else None
+                        )
+                        self.models["Deep Learning — ResMLP Single (Terbaik)"] = {
+                            "type": "dl_single",
+                            "path": dl_sgl_p,
+                            "model": m,
+                            "platt": platt,
+                            "cfg": ckpt["cfg"],
+                            "thr_f1": float(ckpt["threshold_f1_oof"]),
+                            "thr_recall": {str(k): float(v) for k, v in ckpt["thresholds_recall"].items()},
+                            "short_name": "Deep Learning (ResMLP Single)",
+                        }
+                except Exception as exc:
+                    self.load_errors["deep_learning"] = f"Gagal memuat PyTorch model: {exc}"
+            else:
+                try:
+                    if dl_bag_p is not None:
+                        ckpt = _load_torch_ckpt_numpy(dl_bag_p)
+                        self.models["Deep Learning — ResMLP 5-Fold Bag (Terbaik)"] = {
+                            "type": "dl_bag_np",
+                            "path": dl_bag_p,
+                            "fold_states": ckpt["fold_states"],
+                            "fold_platt": ckpt["fold_platt"],
+                            "cfg": ckpt["cfg"],
+                            "thr_f1": float(ckpt["threshold_f1_oof"]),
+                            "thr_recall": {str(k): float(v) for k, v in ckpt["thresholds_recall"].items()},
+                            "short_name": "Deep Learning (ResMLP 5-Fold)",
+                        }
+                    elif dl_sgl_p is not None:
+                        ckpt = _load_torch_ckpt_numpy(dl_sgl_p)
+                        platt = (
+                            {"coef": ckpt["platt_coef"], "intercept": ckpt["platt_intercept"]}
+                            if ckpt.get("platt_coef") is not None
+                            else None
+                        )
+                        self.models["Deep Learning — ResMLP Single (Terbaik)"] = {
+                            "type": "dl_single_np",
+                            "path": dl_sgl_p,
+                            "state_dict": ckpt["state_dict"],
+                            "platt": platt,
+                            "cfg": ckpt["cfg"],
+                            "thr_f1": float(ckpt["threshold_f1_oof"]),
+                            "thr_recall": {str(k): float(v) for k, v in ckpt["thresholds_recall"].items()},
+                            "short_name": "Deep Learning (ResMLP Single)",
+                        }
+                except Exception as exc:
+                    self.load_errors["deep_learning"] = f"Gagal memuat checkpoint model (NumPy): {exc}"
 
         # 3. Model 1 — Baseline Logistic Regression
         lr_p = self._find_artifact("logreg_baseline.joblib")
@@ -419,6 +614,17 @@ class ModelHub:
                 for fm, pm in zip(info["fold_models"], info["fold_platt"]):
                     logits = fm(xb).numpy()
                     probs.append(calibrate_dl_logits(logits, info["cfg"], platt_dict=pm))
+            return np.mean(probs, axis=0)
+
+        if mtype == "dl_single_np":
+            logits = _np_forward_dl(X_ready, info["state_dict"], info["cfg"])
+            return calibrate_dl_logits(logits, info["cfg"], platt_dict=info["platt"])
+
+        if mtype == "dl_bag_np":
+            probs = []
+            for st_dict, pm in zip(info["fold_states"], info["fold_platt"]):
+                logits = _np_forward_dl(X_ready, st_dict, info["cfg"])
+                probs.append(calibrate_dl_logits(logits, info["cfg"], platt_dict=pm))
             return np.mean(probs, axis=0)
 
         raise ValueError(f"Tipe model tidak dikenali: {mtype}")

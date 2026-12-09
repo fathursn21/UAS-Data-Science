@@ -7,6 +7,7 @@ Menjalankan lokal:
 """
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 from typing import Dict, Any
 
@@ -76,6 +77,21 @@ st.markdown(
 @st.cache_resource(show_spinner="Memuat model & preprocessor ke memori...")
 def get_model_hub() -> ModelHub:
     return ModelHub(BASE_DIR)
+
+
+def _stretch_kw(widget_fn) -> Dict[str, Any]:
+    """Argumen lebar penuh yang aman lintas versi Streamlit (width='stretch' di v1.50+/2026, fallback lama)."""
+    try:
+        params = inspect.signature(widget_fn).parameters
+    except (TypeError, ValueError):
+        return {}
+    parts = st.__version__.split(".")
+    ver = (int(parts[0]), int(parts[1])) if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit() else (1, 50)
+    if "width" in params and (ver >= (1, 50) or "use_container_width" not in params):
+        return {"width": "stretch"}
+    if "use_container_width" in params:
+        return {"use_container_width": True}
+    return {}
 
 
 # ==============================================================================
@@ -263,7 +279,7 @@ def render_risk_map(df_map: pd.DataFrame, zoom: float = 5.2) -> None:
             ),
             "style": {"backgroundColor": "#1e293b", "color": "white", "fontSize": "12px"},
         }
-        st.pydeck_chart(pdk.Deck(layers=[layer], initial_view_state=view, tooltip=tooltip), use_container_width=True)
+        st.pydeck_chart(pdk.Deck(layers=[layer], initial_view_state=view, tooltip=tooltip), **_stretch_kw(st.pydeck_chart))
     else:
         st.map(plot_df[["lat", "lon"]])
 
@@ -395,10 +411,11 @@ with tab1:
 
     # Tombol preset cepat (callback langsung mengubah widget state secara instan)
     pcol1, pcol2, pcol3, pcol4 = st.columns(4)
-    pcol1.button("🔴 Risiko Tinggi (Riau)", on_click=apply_preset, args=("high_riau",), use_container_width=True)
-    pcol2.button("🔴 Risiko Tinggi (Kalimantan Tengah)", on_click=apply_preset, args=("high_kalteng",), use_container_width=True)
-    pcol3.button("🟠 Risiko Sedang (Sumatera Selatan)", on_click=apply_preset, args=("med_sumsel",), use_container_width=True)
-    pcol4.button("🟢 Kawasan Lindung (Kalimantan Barat)", on_click=apply_preset, args=("low_protected",), use_container_width=True)
+    _btn_kw = _stretch_kw(st.button)
+    pcol1.button("🔴 Risiko Tinggi (Riau)", on_click=apply_preset, args=("high_riau",), **_btn_kw)
+    pcol2.button("🔴 Risiko Tinggi (Kalimantan Tengah)", on_click=apply_preset, args=("high_kalteng",), **_btn_kw)
+    pcol3.button("🟠 Risiko Sedang (Sumatera Selatan)", on_click=apply_preset, args=("med_sumsel",), **_btn_kw)
+    pcol4.button("🟢 Kawasan Lindung (Kalimantan Barat)", on_click=apply_preset, args=("low_protected",), **_btn_kw)
 
     c_loc, c_palm, c_fire = st.columns(3)
     with c_loc:
@@ -515,7 +532,7 @@ with tab1:
                 })
             comp_df = pd.DataFrame(comp_rows)
             st.markdown("**Perbandingan Prediksi Lintas Model pada Titik Ini:**")
-            st.dataframe(comp_df, use_container_width=True, hide_index=True)
+            st.dataframe(comp_df, hide_index=True, **_stretch_kw(st.dataframe))
 
         with res_right:
             st.markdown("**Peta Lokasi Titik Simulasi:**")
@@ -538,14 +555,14 @@ with tab2:
     sample_path = ARTIFACT_DIR / "sample_input.csv"
     bcol1, bcol2, bcol3 = st.columns([1.4, 1.0, 1.0])
     uploaded_csv = bcol1.file_uploader("Upload file CSV titik karhutla", type=["csv"])
-    use_sample = bcol2.button("📂 Gunakan Contoh Data Nyata (12 Titik)", use_container_width=True)
+    use_sample = bcol2.button("📂 Gunakan Contoh Data Nyata (12 Titik)", **_stretch_kw(st.button))
     if sample_path.exists():
         bcol3.download_button(
             "⬇️ Download Template CSV",
             data=sample_path.read_bytes(),
             file_name="template_karhutla_input.csv",
             mime="text/csv",
-            use_container_width=True,
+            **_stretch_kw(st.download_button),
         )
 
     if use_sample:
@@ -625,8 +642,8 @@ with tab2:
             st.markdown("**Daftar Peringkat Prioritas Lokasi Pengawasan & Restorasi:**")
             st.dataframe(
                 filtered[show_cols].rename(columns={"province": "provinsi"}),
-                use_container_width=True,
                 hide_index=True,
+                **_stretch_kw(st.dataframe),
             )
 
             st.download_button(
@@ -656,24 +673,26 @@ with tab3:
         comp_png = REPORT_DIR / "final_eval" / "comparison_3models_test.png"
         cm_png = REPORT_DIR / "final_eval" / "confusion_matrix_3models_test.png"
 
+        _df_kw = _stretch_kw(st.dataframe)
+        _img_kw = _stretch_kw(st.image)
         if test_csv.exists():
             st.markdown("**Perbandingan Final 3 Model pada Held-Out Test Set (`62.394` sel, `148` blok spasial baru):**")
-            st.dataframe(pd.read_csv(test_csv).round(4), use_container_width=True, hide_index=True)
+            st.dataframe(pd.read_csv(test_csv).round(4), hide_index=True, **_df_kw)
 
         if comp_png.exists():
-            st.image(str(comp_png), caption="Perbandingan Kurva PR, ROC, Kalibrasi, & Ringkasan Metrik 3 Model (Test Set)", use_container_width=True)
+            st.image(str(comp_png), caption="Perbandingan Kurva PR, ROC, Kalibrasi, & Ringkasan Metrik 3 Model (Test Set)", **_img_kw)
         if cm_png.exists():
-            st.image(str(cm_png), caption="Confusion Matrix 3 Model pada Held-Out Test Set", use_container_width=True)
+            st.image(str(cm_png), caption="Confusion Matrix 3 Model pada Held-Out Test Set", **_img_kw)
 
         g1, g2 = st.columns(2)
         with g1:
             if gap_csv.exists():
                 st.markdown("**Generalization Gap (Validation vs Test Set):**")
-                st.dataframe(pd.read_csv(gap_csv).round(4), use_container_width=True, hide_index=True)
+                st.dataframe(pd.read_csv(gap_csv).round(4), hide_index=True, **_df_kw)
         with g2:
             if op_csv.exists():
                 st.markdown("**Operating Points Test Set (Kebijakan Target Recall):**")
-                st.dataframe(pd.read_csv(op_csv).round(4), use_container_width=True, hide_index=True)
+                st.dataframe(pd.read_csv(op_csv).round(4), hide_index=True, **_df_kw)
 
         if slice_csv.exists():
             st.markdown("**Slice Error Analysis per Provinsi (Test Set):**")
@@ -681,17 +700,17 @@ with tab3:
             if "Province" in slice_df.columns:
                 slice_df["Province"] = slice_df["Province"].map(format_province_id)
                 slice_df = slice_df.rename(columns={"Province": "Provinsi"})
-            st.dataframe(slice_df, use_container_width=True, hide_index=True)
+            st.dataframe(slice_df, hide_index=True, **_df_kw)
 
     with sub2:
         dl_exp_csv = REPORT_DIR / "deep_learning" / "dl_experiments_val.csv"
         dl_ba_csv = REPORT_DIR / "deep_learning" / "dl_before_after_val.csv"
         if dl_exp_csv.exists():
             st.markdown("**Tabel Eksperimen Optimasi Deep Learning (Sebelum Tuning vs Exp-1 s/d Exp-4):**")
-            st.dataframe(pd.read_csv(dl_exp_csv).round(4), use_container_width=True, hide_index=True)
+            st.dataframe(pd.read_csv(dl_exp_csv).round(4), hide_index=True, **_df_kw)
         if dl_ba_csv.exists():
             st.markdown("**Perbandingan Lengkap Deep Learning: Sebelum Tuning vs Sesudah Tuning:**")
-            st.dataframe(pd.read_csv(dl_ba_csv).round(4), use_container_width=True, hide_index=True)
+            st.dataframe(pd.read_csv(dl_ba_csv).round(4), hide_index=True, **_df_kw)
 
         for fname, cap in [
             ("dl_training_monitoring_dashboard.png", "Dashboard Monitoring 6-Panel — Model Final Exp-4 TabularResMLP"),
@@ -701,7 +720,7 @@ with tab3:
         ]:
             p = REPORT_DIR / "deep_learning" / fname
             if p.exists():
-                st.image(str(p), caption=cap, use_container_width=True)
+                st.image(str(p), caption=cap, **_img_kw)
 
     with sub3:
         st.markdown("**Visualisasi Exploratory Data Analysis (EDA):**")
@@ -715,13 +734,13 @@ with tab3:
         for idx, (fn, cap) in enumerate(eda_items):
             p = REPORT_DIR / "figures" / fn
             if p.exists():
-                (e1 if idx % 2 == 0 else e2).image(str(p), caption=cap, use_container_width=True)
+                (e1 if idx % 2 == 0 else e2).image(str(p), caption=cap, **_img_kw)
 
         st.markdown("**Interpretabilitas Fitur Model 1 (Koefisien LR) & Model 2 (Feature Importance XGBoost):**")
         m1, m2 = st.columns(2)
         p_lr = REPORT_DIR / "logreg" / "koefisien_val.png"
         p_xgb = REPORT_DIR / "xgboost_cv" / "feature_importance_val.png"
         if p_lr.exists():
-            m1.image(str(p_lr), caption="Top 15 Koefisien Logistic Regression", use_container_width=True)
+            m1.image(str(p_lr), caption="Top 15 Koefisien Logistic Regression", **_img_kw)
         if p_xgb.exists():
-            m2.image(str(p_xgb), caption="Top 15 Feature Importance XGBoost (Gain)", use_container_width=True)
+            m2.image(str(p_xgb), caption="Top 15 Feature Importance XGBoost (Gain)", **_img_kw)

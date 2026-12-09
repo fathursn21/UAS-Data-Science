@@ -6,6 +6,6 @@ secondaryBackgroundColor = "#f3f7f4"
 textColor = "#1f2937"
 
 [server]
-# Mencegah konflik/hang Streamlit file watcher terhadap modul internal PyTorch (torch.classes) di Windows
+# Mencegah konflik Streamlit file watcher & memastikan mode headless aktif di Streamlit Cloud
 fileWatcherType = "none"
-headless = false
+headless = true

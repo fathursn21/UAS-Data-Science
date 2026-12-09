@@ -9,8 +9,8 @@
 **Mata Kuliah:** Data Science  
 **Dosen Pengampu:** Gus Nanang Syaifuddiin, S.Kom., M.Kom.  
 **Tahun Akademik:** 2026, Semester 5  
-**Link GitHub Repository:** (https://github.com/fathursn21/UAS-Data-Science)  
-**Link Video Pembahasan:** [URL Video (YouTube/Drive) – Diisi pada Minggu 6]  
+**Link GitHub Repository:** [https://github.com/fathursn21/UAS-Data-Science](https://github.com/fathursn21/UAS-Data-Science)  
+**Link Video Pembahasan:** [https://youtu.be/vftY8xjXSiU](https://youtu.be/vftY8xjXSiU)  
 **SDG yang Dipilih:** SDG 15 – Ekosistem Daratan (*Life on Land*)  
 **Target SDG yang Relevan:** Target 15.1 (Pelestarian dan restorasi ekosistem daratan, hutan, dan lahan gambut) & Target 15.2 (Pengelolaan hutan berkelanjutan, penghentian deforestasi, dan restorasi hutan terdegradasi)
 
