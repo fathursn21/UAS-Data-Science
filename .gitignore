@@ -1,0 +1,35 @@
+# Python & Jupyter
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+*.egg-info/
+
+# Dataset mentah & file biner besar (izinkan hanya dataset kerja final karhutla_palm_conversion.parquet)
+data/*
+!data/processed/
+data/processed/*
+!data/processed/karhutla_palm_conversion.parquet
+*.tif
+*.tiff
+*.gpkg
+*.pbf
+*.zip
+*.tar.gz
+*.7z
+
+# Model eksperimen mentah di folder models/ (tetap izinkan folder artifacts/ untuk Streamlit!)
+models/*.pt
+models/*.pth
+models/*.joblib
+models/*.json
+*.pkl
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
