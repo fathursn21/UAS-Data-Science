@@ -1,7 +1,3 @@
-# Dependensi ringan khusus deployment Streamlit Cloud (inferensi ResMLP 5-Fold berjalan
-# langsung via pure-NumPy tanpa perlu mengunduh paket PyTorch CUDA >3 GB yang rawan OOM).
-# Untuk menjalankan ulang notebook training di Google Colab, gunakan runtime Colab default
-# (torch, xgboost, scikit-learn, matplotlib, seaborn, scipy, jupyter sudah tersedia).
 numpy>=1.26.0
 pandas>=2.1.0
 pyarrow>=14.0.0
